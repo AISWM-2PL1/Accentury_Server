@@ -96,7 +96,7 @@ jobs:
             echo "paused=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: steps.gate.outputs.paused != 'true'
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -195,7 +195,7 @@ jobs:
             exit 1
           fi
 
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: steps.gate.outputs.paused != 'true'
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -750,7 +750,7 @@ jobs:
 
       # 정지한 지 60분이 지났으면(timeout-minutes 110) 앞서 받은 역할 세션(기본 1시간)이 만료돼 있어 resume이
       # ExpiredToken으로 실패한다 - 재개할 것이 있을 때만 세션을 다시 받는다. 정상 경로에는 스텝이 늘지 않는다.
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         if: always() && steps.asg_leftover.outputs.asg != ''
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
