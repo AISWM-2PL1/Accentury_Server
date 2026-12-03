@@ -1,6 +1,7 @@
 package app.accentury.backend.analysis;
 
 import app.accentury.backend.common.AccenturyProperties;
+import app.accentury.backend.observability.ServiceMetrics;
 import app.accentury.backend.training.TrainingSampleStore;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -75,7 +76,7 @@ class AnalysisDispatchConfig {
     }
 
     /** 회로 상태 게이지 이름 (KAN-36). CloudWatch에는 레지스트리가 .value를 붙여 내보내고 경보가 그 이름을 본다 (infra/modules/monitoring). */
-    static final String CIRCUIT_STATE_METRIC = "accentury.ai.circuit.state";
+    static final String CIRCUIT_STATE_METRIC = ServiceMetrics.AI_CIRCUIT_STATE;
 
     @Bean
     AnalysisDispatcher analysisDispatcher(AccenturyProperties properties,

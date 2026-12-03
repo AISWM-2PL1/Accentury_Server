@@ -44,7 +44,7 @@ prod는 무인으로 돈다. 서버가 죽은 것을 사용자보다 먼저 알�
 | `translation-quota-exhausted` | `accentury.translation.llm.calls.count` (outcome rate_limited) | 5분 합 > 0 | `notBreaching` | | KAN-266 |
 | `result-wait-high` | `accentury.result.wait.percentile.value` (phi 0.95) | 1분 최대 >= 30초가 3회 연속 | `notBreaching` | 예 | KAN-284 |
 
-앞의 열 개는 "서버가 죽었다"를 알리는 층이고, 뒤의 여섯 개는 "서버는 살아 있는데 파이프라인이 고장 났다"를 보는 관측성 층이다. 관측성 경보의 임계 근거와 대시보드는 [observability.md](./observability.md)에 있다.
+앞의 열 개는 "서버가 죽었다"를 알리는 층이고, 뒤의 여섯 개는 "서버는 살아 있는데 파이프라인이 고장 났다"를 보는 관측성 층이다. 관측성 경보의 임계 근거와 지표는 [observability.md](./observability.md)에 있다.
 
 AI 호스트가 내부 ALB 뒤에 있으므로(KAN-201) "받아 줄 healthy AI가 없다"의 정본은 `ai-alb-no-healthy-host`다. 대상 그룹 상태 검사가 준비 상태 게이트(`/internal/v0/health`, 워밍업 전 503)를 보므로 모델이 적재된 대상만 센다. `ai-unhealthy`는 ALB나 대상 그룹 자체가 사라진 경우까지 덮는 이중 안전망이다. 통계가 Maximum인 이유는 인스턴스가 여럿이면 같은 차원(env)으로 섞여 올라오기 때문이고, `Maximum < 1`은 "어느 인스턴스도 healthy가 아니다"라는 뜻이다.
 

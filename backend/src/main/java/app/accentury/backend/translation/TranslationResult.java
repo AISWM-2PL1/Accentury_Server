@@ -2,7 +2,7 @@ package app.accentury.backend.translation;
 
 /**
  * 번역 요청 1건의 결과 종류 - 번역 기록의 {@code result} 필드이자 지표 {@code accentury.translation.requests}의 태그다
- * (명세서 §3.18). 이름은 정본이라 바꾸면 기록과 대시보드가 갈라진다.
+ * (명세서 §3.18). 이름은 정본이라 바꾸면 기록과 지표가 갈라진다.
  */
 public enum TranslationResult {
 

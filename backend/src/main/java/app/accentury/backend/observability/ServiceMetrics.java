@@ -11,13 +11,18 @@ import java.time.Duration;
  * <p>
  * 미터 등록은 값이 나는 자리에서 한다 - 회로 상태는 {@code AnalysisDispatchConfig}, 임시파일
  * 잔존은 {@code VoiceTempSweeper}, HTTP는 {@link HttpMetrics}처럼. 이름만 여기 모으는 이유는
- * 소비처가 코드 밖에 있기 때문이다: CloudWatch 대시보드와 경보(infra/modules/monitoring)가
- * 문자열로 이 이름들을 적어 두므로, 이름을 바꾸면 그래프가 조용히 빈다. 여기 상수를 고칠 때
- * Terraform 쪽도 같이 고친다는 규약이 그 조용한 실패를 막는 유일한 장치다.
+ * 소비처가 코드 밖에 있기 때문이다: CloudWatch 경보(infra/modules/monitoring)가 문자열로 이
+ * 이름들을 적어 두므로, 이름을 바꾸면 경보가 조용히 결측으로 빠진다. 여기 상수를 고칠 때
+ * Terraform 쪽도 같이 고친다는 규약이 그 조용한 실패를 막는 장치다.
+ *
+ * <h4>CloudWatch로 나가는 이름은 일부뿐이다</h4>
+ * 배포에서 CloudWatch로 올라가는 것은 {@code CloudWatchMetricsConfig.EXPORTED}에 있는 이름(경보가
+ * 읽는 것)뿐이다 (KAN-371). 나머지 이름도 미터는 그대로 등록되고 값도 세지만 배포에서는 내보내지
+ * 않는다. 다시 보고 싶은 지표가 생기면 그 목록에 더하고, 요금은 아래 "지표를 늘릴 때의 비용"으로 센다.
  *
  * <h4>CloudWatch에 실리는 이름</h4>
- * Micrometer의 CloudWatch 레지스트리가 미터 종류마다 접미사를 붙인다 (1.17.0 확인) - 경보와
- * 대시보드는 <b>접미사가 붙은 이름</b>을 적어야 한다:
+ * Micrometer의 CloudWatch 레지스트리가 미터 종류마다 접미사를 붙인다 (1.17.0 확인) - 경보는
+ * <b>접미사가 붙은 이름</b>을 적어야 한다:
  * <ul>
  *   <li>Gauge -&gt; {@code <이름>.value}</li>
  *   <li>Counter -&gt; {@code <이름>.count}</li>
@@ -35,6 +40,11 @@ import java.time.Duration;
  * 문항 ID처럼 열린 값은 태그로 쓰지 않는다 (그러면 요금이 트래픽에 비례한다).
  */
 public final class ServiceMetrics {
+
+    // ---- AI 회로 (AnalysisDispatchConfig) ----
+
+    /** AI 회로 차단기 상태 (KAN-36) - 0 닫힘, 1 반열림, 2 열림. 경보 {@code ai-circuit-open}이 읽는다. */
+    public static final String AI_CIRCUIT_STATE = "accentury.ai.circuit.state";
 
     // ---- HTTP (HttpMetrics) ----
 
@@ -145,13 +155,13 @@ public final class ServiceMetrics {
      */
     public static final String FEEDBACK_NOTIFY_DROPPED = "accentury.feedback.notify.dropped";
 
-    /** 대시보드와 경보가 읽는 유일한 백분위. 늘리면 지표 수가 그만큼 늘어난다. */
+    /** 경보가 읽는 유일한 백분위. 늘리면 지표 수가 그만큼 늘어난다. */
     public static final double PERCENTILE = 0.95;
 
     /**
      * 백분위 창은 발행 주기와 같아야 한다 - {@code management.cloudwatch.metrics.export.step}
      * (배포에서 1분)와 맞춘 값이다. 기본값(2분, 버퍼 3개)이면 한 번 튄 지연이 두 발행 주기에
-     * 걸쳐 보고돼 대시보드에서 지속 시간을 실제보다 길게 읽는다.
+     * 걸쳐 보고돼 경보가 지속 시간을 실제보다 길게 읽는다.
      */
     public static final Duration PERCENTILE_WINDOW = Duration.ofMinutes(1);
 

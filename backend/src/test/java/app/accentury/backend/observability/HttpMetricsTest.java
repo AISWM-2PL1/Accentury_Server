@@ -97,7 +97,7 @@ class HttpMetricsTest {
     @Test
     void 백분위_게이지가_등록된다() throws Exception {
         // CloudWatch 레지스트리는 Timer의 백분위를 스스로 내보내지 않는다 - 이 게이지가 없으면
-        // 대시보드의 P95가 영영 비어 있다 (ServiceMetrics 참고).
+        // P95가 영영 비어 있다 (ServiceMetrics 참고).
         call("GET", "/v0/sessions/s_1/result", 200);
 
         assertNotNull(registry.find(ServiceMetrics.HTTP_REQUESTS + ".percentile")

@@ -1,13 +1,13 @@
-# 관측성 지표와 대시보드 운영
+# 관측성 지표 운영
 
 "서버는 살아 있는데 파이프라인이 고장 났다"를 보는 층(KAN-38)의 인프라 쪽 구성, 지금 값, 확인 절차다.
 
 관련 코드:
 
-- `../../infra/modules/monitoring/main.tf` (경보), `../../infra/modules/monitoring/dashboard.tf` (대시보드 `accentury-{env}-ops`), `../../infra/modules/monitoring/outputs.tf`
+- `../../infra/modules/monitoring/main.tf` (경보), `../../infra/modules/monitoring/outputs.tf`
 - `../../infra/modules/ai-host/ai-health-metric.sh` (호스트 타이머, 1분), `../../infra/modules/ai-host/docker-compose.ai.yml` (awslogs 드라이버), `../../infra/modules/ai-host/main.tf` (로그 그룹 `/accentury/{env}/ai`)
 - `../../ai/app/stages.py` (`STAGES`, 콜드 판정), `../../ai/app/track1.py` (`_stage_ms`), `../../ai/app/tempstore.py`
-- `../../backend/src/main/java/app/accentury/backend/observability/ServiceMetrics.java` (지표 이름 정본), `../../backend/src/main/java/app/accentury/backend/common/CloudWatchMetricsConfig.java` (`accentury.*`만 내보냄)
+- `../../backend/src/main/java/app/accentury/backend/observability/ServiceMetrics.java` (지표 이름 정본), `../../backend/src/main/java/app/accentury/backend/common/CloudWatchMetricsConfig.java` (경보가 읽는 미터만 내보냄, KAN-371)
 
 설계 근거와 지표 카탈로그, correlationId로 세션 하나를 추적하는 절차의 정본은 [docs/wiki/observability.md](../wiki/observability.md)다.
 여기는 무엇이 생기고 어떻게 확인하는지를 적는다. 실증 기록은 [docs/wiki/infra-history.md](../wiki/infra-history.md)의 KAN-203
@@ -20,7 +20,6 @@
 
 | 리소스 | 이름 |
 | --- | --- |
-| 대시보드 1개 | `accentury-{env}-ops` (환경 루트의 `terraform output -raw dashboard_url`이 바로가기) |
 | 관측성 경보 6종 | `ai-temp-residue`, `analysis-backlog-high`, `analysis-timeouts-high`, `analysis-unscorable-high`(KAN-272), `translation-quota-exhausted`(KAN-266), `result-wait-high`(KAN-284) |
 | 로그 그룹 1개 | `/accentury/{env}/ai` (KAN-203, 아래 "ai 컨테이너 로그"). backend `/accentury/{env}/backend`는 fargate 모듈(KAN-165)이 만든다 |
 
@@ -57,10 +56,8 @@ wiki의 "임계치를 언제 다시 보는가"에 있다.
 
 `translation-quota-exhausted`가 울면: Gemini 무료 등급이 429를 돌려줬다는 뜻이고 그동안의 번역 요청은 전부
 503 `TRANSLATION_UNAVAILABLE`이다. 분당 한도(RPM)면 몇 분 뒤 풀리고, 일일 한도(RPD)면 태평양 시간 자정까지 풀리지 않는다.
-backend 로그의 "Gemini 무료 한도 소진(429)" 빈도와 `accentury.translation.requests`로 가른다. 이 지표는 KAN-316부터 차원이
-`result`와 `direction` 둘이라, `result`만 고른 옛 그래프와 조회에는 KAN-316 배포 뒤 값이 없다 (CloudWatch는 차원 조합이 다르면
-다른 지표다). 방향 합산은 콘솔 검색 `SEARCH('{Accentury,direction,result} accentury.translation.requests.count', 'Sum')`이나
-두 `direction` 값의 SUM 수식으로 본다.
+둘은 backend 로그의 "Gemini 무료 한도 소진(429) - 다시 부르지 않는다" WARN으로 가른다. 몇 분 안에 그치면 분당 한도이고, 계속
+이어지면 일일 한도다. 요청 결과별 건수 지표 `accentury.translation.requests`는 KAN-371부터 CloudWatch로 나가지 않는다.
 
 **6종 모두 결측을 장애로 세지 않는다.** backend가 죽어 지표가 끊기는 것은 `no-healthy-target`이, AI 호스트가 죽는 것은
 `ai-unhealthy`가 이미 잡는다. 같은 사건에 메일을 여러 통 보내지 않는다.
@@ -102,7 +99,7 @@ sudo /opt/accentury/ai-health-metric.sh
 | 차원 | `env`, `stage`, `warm` |
 | `stage` | `lockWait`, `workerLoad`, `model`, `transcribe`, `gate`, `align`, `f0`, `scoring`, `total` |
 | `warm` | `cold`(그 워커에서 MFA `align`이 처음 실제로 돈 요청까지), `warm` |
-| 대시보드 | `accentury-{env}-ops` 4행 (P50 웜, P95 웜, 콜드 스타트와 대기) |
+| 보는 곳 | CloudWatch 콘솔의 지표 검색 (`accentury/ai` > `StageDuration`, 통계 p50과 p95) |
 
 `stage` 이름의 정본은 `ai/app/stages.py`의 `STAGES`다. 바깥 넷(`lockWait`, `workerLoad`, `model`, `total`)은 어댑터가 잰다. 안쪽
 다섯(`transcribe`~`scoring`)은 전달본 `Track1Scorer.score` 안쪽 구간이라 전달본이 봉투의 `detail.stageMs`로 싣고, 어댑터
@@ -202,8 +199,9 @@ REGION=ap-northeast-2
 aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix "accentury-$ENV-" \
   --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
 
-# 2. backend 지표가 실제로 올라오는가 (기동 뒤 2분 이상 기다린다 - 발행 주기가 1분이다)
-aws cloudwatch list-metrics --region "$REGION" --namespace accentury/backend \
+# 2. backend 지표가 허용 목록(CloudWatchMetricsConfig.EXPORTED)대로 올라오는가 (기동 뒤 2분 이상 기다린다 - 발행 주기가 1분이다).
+#    --recently-active가 없으면 내보내기를 멈춘 옛 지표도 2주 동안 목록에 남는다
+aws cloudwatch list-metrics --region "$REGION" --namespace accentury/backend --recently-active PT3H \
   --query 'Metrics[].MetricName' --output text | tr '\t' '\n' | sort -u
 
 # 3. AI 지표도 올라오는가
@@ -215,38 +213,35 @@ aws cloudwatch list-metrics --region "$REGION" --namespace accentury/ai \
 aws cloudwatch list-metrics --region "$REGION" --namespace accentury/ai \
   --metric-name StageDuration --query 'Metrics[].Dimensions[?Name==`stage`].Value' --output text
 
-# 4. 대시보드가 값을 그리는가 - 스모크 한 바퀴(KAN-138) 뒤에 열어 본다
-terraform output -raw dashboard_url
-
-# 5. ai 컨테이너 로그가 오는가 (KAN-203). 스트림 이름의 인스턴스 ID가 지금 도는 인스턴스와 같아야 한다
+# 4. ai 컨테이너 로그가 오는가 (KAN-203). 스트림 이름의 인스턴스 ID가 지금 도는 인스턴스와 같아야 한다
 aws logs describe-log-streams --region "$REGION" --log-group-name "$(terraform output -raw ai_log_group)" \
   --query 'logStreams[].[logStreamName,lastEventTimestamp]' --output table
 ```
 
-2번에 `accentury.http.requests.percentile.value`가 없으면 백분위 게이지 등록이 빠진 것이다. CloudWatch 레지스트리는 Timer의
-백분위를 스스로 내보내지 않으므로, 그 게이지가 없으면 대시보드의 P95만 영영 빈 채로 나머지는 멀쩡해 보인다
-(`ServiceMetrics.registerPercentiles`).
+스모크 한 바퀴(KAN-138) 뒤에도 2번에 `accentury.result.wait.percentile.value`가 없으면 백분위 게이지 등록이 빠진 것이다.
+CloudWatch 레지스트리는 Timer의 백분위를 스스로 내보내지 않으므로, 그 게이지가 없으면 `result-wait-high`만 결측으로 남고
+나머지는 멀쩡해 보인다 (`ServiceMetrics.registerPercentiles`). 허용 목록 밖의 이름(`accentury.http.requests` 등)이 보이면
+필터가 빠진 이미지다.
 
 그 P95는 **태스크마다 계산된 값을 `Maximum`으로 접은 것**이라 "가장 나쁜 태스크의 P95"다. NFR-PF-01 판단에 안전한 쪽을 택한 것이고,
 표본이 작은 새 태스크에서 튈 수 있다는 읽는 법까지 wiki에 있다.
 
 ## 비용
 
-커스텀 지표는 이름 x 차원 조합 하나에 월 0.30달러, 표준 경보는 지표 하나에 월 0.10달러다. 이 층이 쓰는 조합을 코드 기준으로
-세면 아래와 같다 (청구서로 대조한 값은 아니다).
+커스텀 지표는 이름 x 차원 조합 하나에 월 0.30달러, 표준 경보는 지표 하나에 월 0.10달러다. KAN-371부터 backend는 경보가 읽는
+미터만 내보낸다. 지금 조합을 코드 기준으로 세면 아래와 같다 (청구서로 대조한 값은 아니다).
 
 | 묶음 | 조합 수 | 근거 |
 | --- | --- | --- |
-| KAN-38 기본 (backend 미터 26 + `TempFiles` 등 3) | 29 | wiki "수집 경로" 표 |
-| `RootDiskUsedPercent`, `MemoryUsedPercent` (KAN-36 B단계) | 2 | 호스트 타이머 |
-| `accentury.analysis.judged` (KAN-272) | 3 | `reason` 3종 |
-| `accentury.result.wait` (KAN-284) | 5 | Timer 4 + 백분위 1 |
+| backend 허용 목록 (`CloudWatchMetricsConfig.EXPORTED`) | 11 | 회로 1, 진행 중 1, 타임아웃 2, 판정 `unscorable` 1, 번역 `rate_limited` 1, 결과 대기 5(Timer 4 + 백분위 1) |
+| AI 호스트 타이머 (`Healthy`, `RootDiskUsedPercent`, `MemoryUsedPercent`, `TempFiles`, `TempOldestAge`, `TempScanFailures`) | 6 | `ai-health-metric.sh` |
 | `StageDuration` (KAN-204, KAN-293) | 17 | 바깥 콜드/웜 7 + 안쪽 다섯 x 2 |
-| `accentury.translation.requests`, `.llm.calls`, `.records` (KAN-266, KAN-316) | 15 (staging 13) | `requests`는 `result` 5종 x `direction` 2종(KAN-316) = 10, `outcome` 3종, `records`의 `result` 2종(기록 버킷이 있는 prod만). 카운터는 기동 때 전부 등록되고 Micrometer CloudWatch 레지스트리는 0이어도 주기마다 보내므로 기동 직후부터 전부 지표가 된다 |
-| 합계 | 약 71 (staging 약 69) | 환경당 월 약 21달러 |
+| 합계 | 34 | 환경당 월 많아야 약 10달러 |
 
-경보 6종은 환경당 월 약 0.70달러다 (`analysis-timeouts-high`는 지표 2개를 세는 math 경보라 0.20달러). 대시보드는 계정당 3개까지
-무료라 이 하나는 요금이 없다.
+KAN-371 전에는 backend가 `accentury.*` 전부를 내보내 2026-12-02 prod 기준 backend만 71개였다. Timer의 avg와 max, `StageDuration`은
+표본이 있는 분에만 올라가므로 실제 요금은 조합 수로 센 값보다 적다.
+
+경보 6종은 환경당 월 약 0.70달러다 (`analysis-timeouts-high`는 지표 2개를 세는 math 경보라 0.20달러).
 
 ai 컨테이너 로그(KAN-203)는 요금이 수집량에 붙는다. 이 컨테이너가 남기는 것은 기동 줄 몇 개와 요청당 종료 줄 한 줄(uvicorn 접근
 로그 포함 두어 줄)이라, 하루 수백 문항 수준에서는 월 1MB대이고 수집 요금(GB당 약 0.76달러)과 14일 보관 요금 모두 반올림하면
@@ -254,5 +249,5 @@ ai 컨테이너 로그(KAN-203)는 요금이 수집량에 붙는다. 이 컨테�
 이 줄을 다시 본다.
 
 지표 수가 곧 요금이므로 **태그는 값이 다섯 이하로 닫힌 것만 쓴다.** 세션 ID나 IP를 태그로 쓰면 요금이 트래픽에 비례한다. 이
-규칙은 backend의 `ServiceMetrics` javadoc에도 있고, `CloudWatchMetricsConfigTest`가 이름 목록이 내보내기 필터를 통과하는지까지
-본다. AI 쪽은 `ai/app/stages.py`가 `STAGES`에 없는 단계 이름을 버린다.
+규칙은 backend의 `ServiceMetrics` javadoc에도 있고, `CloudWatchMetricsConfigTest`가 Terraform 경보가 읽는 지표가 모두 허용 목록을
+통과하는지 본다. AI 쪽은 `ai/app/stages.py`가 `STAGES`에 없는 단계 이름을 버린다.

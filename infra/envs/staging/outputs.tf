@@ -112,16 +112,6 @@ output "alarm_names" {
   description = "생성된 CloudWatch 경보 14종 (KAN-134의 ALB, RDS 3종 + KAN-165의 backend 서비스 2종 + KAN-36의 AI 4종 + KAN-38의 관측성 3종 + KAN-201의 AI 대상 그룹 1종 + KAN-272의 채점 불가 1종)"
 }
 
-output "dashboard_name" {
-  value       = module.monitoring.dashboard_name
-  description = "운영 대시보드 이름 (KAN-38). 콘솔 경로는 CloudWatch > 대시보드 > 이 이름이다."
-}
-
-output "dashboard_url" {
-  value       = module.monitoring.dashboard_url
-  description = "운영 대시보드 바로가기 (KAN-38) - docs/ops/observability.md '배포 뒤 확인 절차'가 이 출력을 쓴다."
-}
-
 output "training_bucket" {
   value       = var.training_bucket_enabled ? local.voice_bucket_name : null
   description = "이 환경이 음성을 저장하는 음성 전용 S3 버킷 (KAN-269, bootstrap이 만든다). 음성 저장을 끈 환경은 null이다. 이 환경의 객체는 training_key_prefix 출력의 접두사 아래에 있다."

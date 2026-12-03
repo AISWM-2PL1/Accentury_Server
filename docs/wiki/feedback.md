@@ -119,8 +119,8 @@ staging과 prod가 채널을 나누지 않는다 — 구분은 메시지 머리�
 - **큐가 넘치면 버리되 흔적을 남긴다.** 전용 실행기(워커 1~2, 큐 200)가 포화되면 알림을 버린다 —
   거절 예외를 받을 곳이 없고(커밋 뒤의 비동기 경로다) 무한 큐는 슬랙 장애를 메모리 문제로 옮긴다.
   `DiscardPolicy`를 쓰지 않는 것은 그것이 로그도 지표도 남기지 않아서다(Codex 리뷰 P1) — 폐기마다
-  WARN 한 줄과 카운터 `accentury.feedback.notify.dropped`가 남는다. 이 값이 0보다 크면 실행기 용량이나
-  슬랙 응답 시간을 본다. 버려진 알림의 후기는 DB에 그대로 있다.
+  WARN 한 줄("후기 슬랙 알림 큐 포화")과 카운터 `accentury.feedback.notify.dropped`가 남는다. 카운터는
+  KAN-371부터 CloudWatch로 나가지 않으므로 그 WARN으로 확인한다. 자주 보이면 실행기 용량이나 슬랙 응답 시간을 본다. 버려진 알림의 후기는 DB에 그대로 있다.
 
 URL 주입 절차(SSM SecureString `ACCENTURY_FEEDBACK_SLACKWEBHOOKURL`, apply 뒤 `put-parameter`)는
 `docs/ops/secrets-ssm.md`의 「이용 후기 슬랙 알림 (KAN-211)」 절이 정본이다. WAF 경로 규칙도 2단계에서 들어왔다
