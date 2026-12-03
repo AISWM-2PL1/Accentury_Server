@@ -7,7 +7,7 @@
 # --- 빌드 스테이지 ---------------------------------------------------------
 # 툴체인이 Java 25를 요구한다(build.gradle) - JDK도 25로 맞춰 foojay 리졸버가 런타임을
 # 따로 내려받지 않게 한다.
-FROM eclipse-temurin:25-jdk@sha256:83f4a7fc27df94dcc7b8de04d14cbbba8da14406f921e966969c3b09000aa507 AS build
+FROM eclipse-temurin:25-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec AS build
 WORKDIR /workspace
 
 # 래퍼와 빌드 스크립트를 먼저 복사한다 - 소스만 바뀐 재빌드가 Gradle **배포본** 내려받기
@@ -28,7 +28,9 @@ RUN --mount=type=cache,target=/root/.gradle \
  && mv build/libs/*.jar build/app.jar
 
 # --- 실행 스테이지 ---------------------------------------------------------
-FROM eclipse-temurin:25-jre@sha256:ecdc0adb37bde1a281c4d245a3cd535004b1fc8322d560f5b09463b248c81df0 AS runtime
+# JRE는 Temurin 25.0.5.1+2 이상이어야 한다. CVE-2026-114938(java4shell)을 고친 첫 판이므로 digest를
+# 이보다 옛 판으로 되돌리지 않는다 (KAN-365).
+FROM eclipse-temurin:25-jre@sha256:9d77fb5aea608a432ba5d27f56955e785b8f7f2f646672f702d1c662d4de556c AS runtime
 
 # 비루트 실행 (NFR-SC-04) - 컨테이너가 뚫려도 호스트 권한으로 번지지 않게 한다.
 RUN groupadd --system --gid 10001 accentury \
@@ -53,13 +55,7 @@ EXPOSE 8080
 # JVM은 기본적으로 컨테이너 메모리 한도의 25%만 힙으로 쓴다 - 512MB 컨테이너면 힙이
 # 128MB라 기동조차 빠듯하다. 한도의 75%를 쓰게 올리고, 힙이 마르면 살아 있는 척하지 말고
 # 즉시 죽어 오케스트레이터가 다시 띄우게 한다(ExitOnOutOfMemoryError).
-# -XX:-UseBASE64Intrinsics는 CVE-2026-114938(java4shell)의 임시 차단이다. AVX-512 VBMI를 지원하는 x64 CPU에서
-# Base64 인트린직이 메모리를 망가뜨려 원격 코드 실행까지 이어진다(OpenJDK 2026-11-17 권고, Adoptium 안내).
-# Fargate는 X86_64이고 어떤 CPU를 받을지 고를 수 없어 걸린다고 본다. 고친 Temurin은 25.0.5.1+2인데 Docker Hub
-# 이미지가 아직 없다(2026-11-19 확인). 위 두 FROM의 digest를 25.0.5.1 이상으로 올릴 때 이 플래그를 뺀다.
-# 끄면 Base64 인코딩과 디코딩이 순수 Java 경로로 돈다. 앱과 라이브러리가 Base64로 다루는 값은 토큰, 키, 체크섬처럼
-# 짧아서 체감할 만큼 느려지지 않는다.
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError -XX:-UseBASE64Intrinsics"
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError"
 
 # exec로 넘겨 java가 PID 1이 되게 한다 - 그래야 docker stop의 SIGTERM이 셸에 먹히지 않고
 # 스프링의 우아한 종료까지 도달한다.
