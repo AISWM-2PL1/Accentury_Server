@@ -1,8 +1,8 @@
-# 관측성 - 로그, 지표, 대시보드, 경보 (KAN-38)
+# 관측성 - 로그, 지표, 경보 (KAN-38)
 
 구현 기록 (2026-09-05, ai 컨테이너 로그는 2026-09-09 KAN-203). **무엇을 어떻게 보는지의 정본**이다.
 지표 이름의 코드 쪽 정본은
-`backend/src/main/java/app/accentury/backend/observability/ServiceMetrics.java`, 경보와 대시보드의
+`backend/src/main/java/app/accentury/backend/observability/ServiceMetrics.java`, 경보의
 정본은 `infra/modules/monitoring/`이고, 여기는 그 둘을 잇는 규약과 "왜 이 값을 보는가"를 적는다.
 
 이 문서가 다루지 않는 것: 서버가 죽은 것을 알리는 최소 경보 4종(KAN-134, KAN-165, KAN-36)의
@@ -188,9 +188,31 @@ KAN-204가 `accentury/ai` `StageDuration`으로 7개를 더한다 (`stage` x `wa
 닫힌 목록으로 좁혀 둔 이유가 이것이다 - 전달본이 모르는 이름을 하나 보낼 때마다 조합이 늘어
 요금이 상한 없이 자란다 (`ai/app/stages.py`가 목록에 없는 이름을 버린다).
 
+### 내보내는 범위 - 경보가 읽는 미터만 (KAN-371, 2026-12-03)
+
+위 표들은 처음 지표를 더할 때의 셈이다. 2026-12-02 prod에서 backend가 올리던 지표는 71개였고, 그중 경보와 오토스케일링이 읽는
+것은 11개였다. 나머지는 대시보드 그래프용이었는데 대시보드를 사람이 연 기록이 없었다. 그래서 대시보드를 없애고(아래 4절)
+`CloudWatchMetricsConfig.EXPORTED`(허용 목록)에 있는 미터만 내보낸다. 환경당 월 약 18달러가 줄었다.
+
+| 내보내는 미터 | 태그 조건 | 읽는 경보 |
+|---|---|---|
+| `accentury.ai.circuit.state` | 없음 | `ai-circuit-open` |
+| `accentury.analysis.processing` | 없음 | `ai-scale-out`, `ai-scale-in`, `analysis-backlog-high` |
+| `accentury.analysis.timeouts` | 없음 (stuck, lost) | `analysis-timeouts-high` |
+| `accentury.analysis.judged` | `reason=unscorable`만 | `analysis-unscorable-high` |
+| `accentury.translation.llm.calls` | `outcome=rate_limited`만 | `translation-quota-exhausted` |
+| `accentury.result.wait`와 그 백분위 | 없음 | `result-wait-high` |
+
+`result-wait-high`는 백분위만 읽지만 Timer도 남긴다. 백분위 게이지가 Timer의 스냅샷을 읽는데, 배포에서는 CloudWatch 레지스트리가
+유일한 레지스트리라 Timer를 막으면 noop Timer가 되어 백분위 게이지가 아예 생기지 않는다.
+
+허용 목록 밖의 미터도 코드에는 그대로 등록되고 값을 센다. 배포에서 CloudWatch로 나가지 않을 뿐이다. 다시 보고 싶으면 허용 목록에
+더한다. `CloudWatchMetricsConfigTest`가 Terraform 경보가 읽는 지표가 모두 허용 목록을 통과하는지 확인한다. `accentury/ai`
+지표(호스트 타이머 6개와 `StageDuration`)는 이 필터와 무관하게 그대로 나간다.
+
 ### 이름 규칙
 
-Micrometer의 CloudWatch 레지스트리가 종류마다 접미사를 붙인다. **경보와 대시보드는 접미사가
+Micrometer의 CloudWatch 레지스트리가 종류마다 접미사를 붙인다. **경보는 접미사가
 붙은 이름을 적어야 한다.**
 
 | 미터 종류 | CloudWatch 이름 |
@@ -202,7 +224,7 @@ Micrometer의 CloudWatch 레지스트리가 종류마다 접미사를 붙인다.
 
 **백분위는 레지스트리가 스스로 내보내지 않는다.** Timer 스냅샷에는 있어도 CloudWatch 쪽 코드가
 sum, count, avg, max만 쓴다. 그래서 `ServiceMetrics.registerPercentiles`가 Micrometer의
-`HistogramGauges`로 백분위를 게이지로 따로 등록한다. 이것이 없으면 대시보드의 P95가 영영 빈다.
+`HistogramGauges`로 백분위를 게이지로 따로 등록한다. 이것이 없으면 `result-wait-high`가 읽는 P95가 영영 결측이다.
 `.avg`에 CloudWatch의 p95 통계를 거는 것은 답이 아니다 - "분당 평균들의 p95"라서 지연 P95가 아니다.
 
 ### P95는 "가장 나쁜 태스크의 P95"다
@@ -211,14 +233,13 @@ sum, count, avg, max만 쓴다. 그래서 `ServiceMetrics.registerPercentiles`�
 값이 여럿 올라오고, 그것을 서비스 전체의 P95로 되돌릴 방법이 없다 - CloudWatch가 백분위를
 계산하려면 관측값이 낱개로 올라와야 하는데 레지스트리는 분당 집계값 하나만 올린다.
 
-대시보드는 그 여럿을 `Maximum`으로 접는다. NFR-PF-01 판단에 안전한 쪽이기 때문이다 - 평균으로
-접으면 태스크 하나가 3초를 넘겨도 나머지에 희석되어 준수로 보인다. 위젯 라벨도 "P95 (태스크 중
-최댓값)"으로 적어 두었다.
+경보와 콘솔 조회는 그 여럿을 `Maximum`으로 접는다. 판단에 안전한 쪽이기 때문이다 - 평균으로 접으면
+태스크 하나가 기준을 넘겨도 나머지에 희석되어 준수로 보인다.
 
 **읽을 때 주의가 하나 있다.** 막 뜬 태스크처럼 요청이 몇 건뿐인 태스크의 P95는 표본이 작아 크게
 튄다 - 그래프의 뾰족한 봉우리가 "서비스가 느려졌다"가 아니라 "새 태스크에 느린 요청 하나가
-있었다"일 수 있다. 그래서 두 지연 위젯에 평균(그리고 분석 쪽은 최댓값)을 함께 그린다. 백분위만
-튀고 평균이 평평하면 한 태스크의 표본 문제이고, 둘이 같이 오르면 진짜 지연이다.
+있었다"일 수 있다. 그래서 같은 Timer의 평균(`.avg`)을 함께 본다. 백분위만 튀고 평균이 평평하면
+한 태스크의 표본 문제이고, 둘이 같이 오르면 진짜 지연이다.
 
 숫자와 비율(요청 수, 오류, 폴링, 429, 타임아웃)은 이 문제가 없다 - 전부 `Sum`이라 태스크 여럿의
 값이 그대로 더해진다. 게이지 중 `analysis.processing`도 태스크마다 같은 DB 수를 올리므로
@@ -226,27 +247,32 @@ sum, count, avg, max만 쓴다. 그래서 `ServiceMetrics.registerPercentiles`�
 
 ### 카탈로그
 
-`accentury/backend` 네임스페이스, 전부 `env` 차원이 붙는다.
+`accentury/backend` 네임스페이스, 전부 `env` 차원이 붙는다. 마지막 열은 배포에서 CloudWatch로 나가는지다 (KAN-371, 위 "내보내는 범위").
 
-| 지표 | 종류 | 태그 | 무엇을 보는가 |
-|---|---|---|---|
-| `accentury.http.requests` | Timer + P95 | 없음 | API 지연 P95, 오류율과 폴링 비율의 분모 |
-| `accentury.http.errors` | Counter | `status` (4xx, 5xx) | 오류율 |
-| `accentury.http.polling` | Counter | `endpoint` (analyses, complete) | 폴링 QPS, KAN-24 트리거 "30% 초과" |
-| `accentury.ratelimit.rejected` | Counter | `axis` (ip, session), `scope` (5축) | 429 발생률, 재시도 폭풍 |
-| `accentury.sessions.active` | Gauge | 없음 | KAN-24 트리거 "동시 응시자 만 명대" |
-| `accentury.analysis.processing` | Gauge | 없음 | 전 인스턴스 진행 중 - 큐가 없어 이 값이 병목 지표 |
-| `accentury.analysis.inflight` | Gauge | 없음 | 이 태스크가 붙든 건수 |
-| `accentury.analysis.timeouts` | Counter | `reason` (stuck, lost) | 버려진 분석 |
-| `accentury.analysis.judged` | Counter | `reason` (unscorable, misread, other) | AI가 판정 실패(422)로 답한 건수 (KAN-272). `unscorable`은 결과에 NaN이 섞인 채점 불가라 사용자 발화가 아니라 모델 쪽 결함의 신호다. 경보 `analysis-unscorable-high`가 본다 |
-| `accentury.analysis.poll` | Counter | `congested` (true, false) | 혼잡 pollAfterMs 발동 비율 |
-| `accentury.analysis.duration` | Timer + P95 | 없음 | 업로드 접수부터 분석 완료까지, NFR-PF-01(3초) |
-| `accentury.result.wait` | Timer + P95 | 없음 | 세션의 첫 `/complete`부터 READY까지, 결과 화면 체감 대기 (KAN-284). 세션당 1건, 첫 호출 READY면 0. 경보 `result-wait-high`가 본다 |
-| `accentury.ai.circuit.state` | Gauge | 없음 | AI 회로 (KAN-36) |
-| `accentury.upload.temp.files` | Gauge | 없음 | backend 임시파일 잔존 (KAN-27) |
-| `accentury.upload.temp.oldest.age` | Gauge | 없음 | 같은 파일의 최장 잔존 시간 |
-| `accentury.upload.temp.delete.failures` | Counter | 없음 | 삭제 실패 누적 |
-| `accentury.upload.temp.scan.failures` | Counter | 없음 | 훑기 실패 - 잔존 게이지가 멎었다는 신호 |
+| 지표 | 종류 | 태그 | 무엇을 보는가 | CloudWatch |
+|---|---|---|---|---|
+| `accentury.http.requests` | Timer + P95 | 없음 | API 지연 P95, 오류율과 폴링 비율의 분모 | 안 나감 |
+| `accentury.http.errors` | Counter | `status` (4xx, 5xx) | 오류율 | 안 나감 |
+| `accentury.http.polling` | Counter | `endpoint` (analyses, complete) | 폴링 QPS, KAN-24 트리거 "30% 초과" | 안 나감 |
+| `accentury.ratelimit.rejected` | Counter | `axis` (ip, session, user), `scope` (제한 경로) | 429 발생률, 재시도 폭풍 | 안 나감 |
+| `accentury.sessions.active` | Gauge | 없음 | KAN-24 트리거 "동시 응시자 만 명대" | 안 나감 |
+| `accentury.analysis.processing` | Gauge | 없음 | 전 인스턴스 진행 중 - 큐가 없어 이 값이 병목 지표 | 나감 |
+| `accentury.analysis.inflight` | Gauge | 없음 | 이 태스크가 붙든 건수 | 안 나감 |
+| `accentury.analysis.timeouts` | Counter | `reason` (stuck, lost) | 버려진 분석 | 나감 |
+| `accentury.analysis.judged` | Counter | `reason` (unscorable, misread, other) | AI가 판정 실패(422)로 답한 건수 (KAN-272). `unscorable`은 결과에 NaN이 섞인 채점 불가라 사용자 발화가 아니라 모델 쪽 결함의 신호다. 경보 `analysis-unscorable-high`가 본다 | `unscorable`만 |
+| `accentury.analysis.poll` | Counter | `congested` (true, false) | 혼잡 pollAfterMs 발동 비율 | 안 나감 |
+| `accentury.analysis.duration` | Timer + P95 | 없음 | 업로드 접수부터 분석 완료까지, NFR-PF-01(3초) | 안 나감 |
+| `accentury.result.wait` | Timer + P95 | 없음 | 세션의 첫 `/complete`부터 READY까지, 결과 화면 체감 대기 (KAN-284). 세션당 1건, 첫 호출 READY면 0. 경보 `result-wait-high`가 본다 | 나감 |
+| `accentury.ai.circuit.state` | Gauge | 없음 | AI 회로 (KAN-36) | 나감 |
+| `accentury.upload.temp.files` | Gauge | 없음 | backend 임시파일 잔존 (KAN-27) | 안 나감 |
+| `accentury.upload.temp.oldest.age` | Gauge | 없음 | 같은 파일의 최장 잔존 시간 | 안 나감 |
+| `accentury.upload.temp.delete.failures` | Counter | 없음 | 삭제 실패 누적 | 안 나감 |
+| `accentury.upload.temp.scan.failures` | Counter | 없음 | 훑기 실패 - 잔존 게이지가 멎었다는 신호 | 안 나감 |
+| `accentury.training.samples` | Counter | `result` (8종) | 학습 음성 저장 결과 (KAN-201, KAN-269). 실패는 WARN 로그로도 남는다 | 안 나감 |
+| `accentury.translation.requests` | Counter | `result` 5종, `direction` 2종 | 번역 요청 결과 (KAN-266, KAN-316) | 안 나감 |
+| `accentury.translation.llm.calls` | Counter | `outcome` (ok, rate_limited, error) | Gemini 호출. 경보 `translation-quota-exhausted`가 `rate_limited`를 본다 | `rate_limited`만 |
+| `accentury.translation.records` | Counter | `result` (saved, failed) | 번역 기록 S3 저장 (기록 버킷이 있는 prod만) | 안 나감 |
+| `accentury.feedback.notify.dropped` | Counter | 없음 | 큐 포화로 버린 후기 슬랙 알림 (KAN-211). 폐기마다 WARN 로그도 남는다 | 안 나감 |
 
 `accentury/ai` 네임스페이스, 호스트의 systemd 타이머(`ai-health-metric.sh`)가 1분마다 올린다.
 
@@ -314,7 +340,7 @@ CloudWatch가 전체 표본에서 p50과 p95를 계산한다 - backend 쪽이 "�
 헬스체크가 지연 분포를 아래로 끌어내린다. 운영자 API(`/admin/v0/**`)도 뺀다.
 
 계측 필터는 요청 제한 필터보다 **바깥**이다 - 안쪽에 두면 한도를 넘긴 트래픽이 지표에서 통째로
-사라져, 부하가 몰릴수록 대시보드가 조용해진다.
+사라져, 부하가 몰릴수록 지표가 조용해진다.
 
 `accentury.analysis.duration`은 **성공한 건만** 센다. 실패와 타임아웃을 섞으면 분포가 "AI가
 답하는 데 걸리는 시간"이 아니라 "포기하는 데 걸리는 시간"과 뒤섞여 NFR-PF-01 판단에 쓸 수 없다.
@@ -334,33 +360,16 @@ backend 태스크가 여럿이라 폴링이 다른 태스크로 가므로 시작
 `/actuator/metrics`를 열 이유가 없고, 열면 내부 구성(빈 이름, JVM 상태)이 인증 없이 드러난다.
 이 원칙은 티켓이 수집 경로와 무관하게 유지하라고 못박은 것이다.
 
-## 4. 대시보드
+## 4. 대시보드 (KAN-371에서 없앴다)
 
-CloudWatch 대시보드 `accentury-{env}-ops` **하나**다. 바로가기는 환경 루트에서
-`terraform output -raw dashboard_url`이다 (모듈 출력을 `infra/envs/*/outputs.tf`가 넘겨 준다 -
-자식 모듈 출력은 루트에 자동으로 올라오지 않는다).
+운영 대시보드 `accentury-{env}-ops`는 2026-12-03 KAN-371에서 두 환경 모두 지웠다. 2026-11-04 이후 사람 계정으로 연 기록이
+없었고, 그래프에만 쓰이던 지표가 커스텀 지표 요금의 대부분이었다. 경보는 그대로이고, 경보가 울렸을 때 볼 값은 CloudWatch 콘솔의
+지표 검색으로 본다. 내보내는 미터는 위 "내보내는 범위"의 허용 목록이고, `accentury/ai` 지표(추론 단계 `StageDuration` 포함)는
+그대로 나간다.
 
-화면이 여럿이면 어느 것도 습관적으로 보지 않게 되고, 무엇보다 KAN-24 재검토 트리거는 여러 값을
-**함께** 봐야 판단이 된다. 배치 규칙은 "위에서 아래로 사용자에게서 멀어진다"이다.
-
-| 행 | 위젯 |
-|---|---|
-| 1 사용자가 겪는 것 | API 지연 P95 · 오류율(%) · 분석 지연 P95 (3초 기준선) |
-| 2 부하의 모양 | `/analyses` 요청 비율(30% 기준선) · 동시 활성 세션 수 · 폴링 요청과 429(축별) |
-| 3 파이프라인 내부 | 진행 중 건수와 회로 상태 · 타임아웃과 혼잡 발동 비율 · 임시파일 잔존 |
-| 4 추론 단계 (KAN-204) | 단계별 지연 P50, 단계별 지연 P95, 콜드 스타트와 대기 |
-| 5 AI 호스트 자원 (KAN-36 B단계) | 디스크와 메모리 사용률(%), 경보 임계선 80과 90 |
-
-4행은 AI 호스트 안이다. 3행까지가 backend가 보는 세계라면 여기는 그 뒤에서 문항 하나의 시간이
-어디로 갔는지이고, GPU 판정(KAN-57)의 입력이다.
-
-### KAN-24 재검토 트리거를 이 화면에서 판단하는 법
-
-| 트리거 | 보는 위젯 | 넘으면 |
-|---|---|---|
-| `/analyses`가 전체 요청의 30% 초과 | 2행 첫째 (기준선이 그어져 있다) | long polling 전환 검토 |
-| 동시 응시자 만 명대 | 2행 둘째 | 폴링 구조 재검토 |
-| 대기 체류 시간 | **여기 없다** - 클라이언트 지표라 KAN-33 몫이다 | |
+KAN-24 재검토 트리거(`/analyses`가 전체 요청의 30% 초과, 동시 응시자 만 명대)를 보던 `accentury.http.polling`,
+`accentury.http.requests`, `accentury.sessions.active`도 이제 CloudWatch로 나가지 않는다. 그 판단이 다시 필요해지면 세 미터를
+허용 목록에 더한다 (조합 8개, 환경당 월 약 2.4달러).
 
 ## 5. 경보
 
@@ -385,7 +394,7 @@ KAN-134/165/36의 9종은 "서버가 죽었다"를 알린다(근거는 `docs/ops
 DB로 옮긴 것과 같은 이유다. 태스크마다 같은 값을 올리므로 `Maximum`으로 읽는다(합이 아니다).
 
 `analysis-timeouts-high`가 두 사유를 합해서 보는 것은 사용자에게는 어느 쪽이든 같은 실패이기
-때문이다 - 어느 쪽이었는지는 대시보드가 나눠 그린다.
+때문이다 - 어느 쪽이었는지는 `reason` 차원으로 나눠 조회한다.
 
 ### 슬랙으로도 가는 것 (KAN-273)
 
@@ -411,5 +420,5 @@ prod에는 `#daily-user` 채널로 응시 현황 리포트가 KST 08시부터 24
 
 - **앱 correlation ID 규약의 구현** - 위 1절의 두 가지(세션 단위 수명, 폴링 요청에도 부착)는
   KAN-33이 클라이언트 지표와 함께 한다.
-- **대기 체류 시간** - 클라이언트만 알 수 있는 값이라 이 대시보드에 없다. KAN-33.
+- **대기 체류 시간** - 클라이언트만 알 수 있는 값이라 서버 지표에 없다. KAN-33.
 - **GPU 지표** - 스텁 단계에는 GPU가 없다. 실모델 이후 KAN-36 범위다.

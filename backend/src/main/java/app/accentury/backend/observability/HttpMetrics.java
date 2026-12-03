@@ -24,8 +24,9 @@ import java.util.concurrent.TimeUnit;
  * {@code accentury.}로 시작하지 않아 CloudWatch 레지스트리의 필터에 걸린다는 것이고
  * ({@code CloudWatchMetricsConfig} - 그 필터를 푸는 순간 JVM과 Tomcat 지표까지 요금이 붙는다),
  * 다른 하나는 그 지표의 태그가 {@code uri} x {@code status} x {@code method} x {@code outcome}
- * 이라 CloudWatch 차원 조합이 수십 개로 갈라진다는 것이다. 여기서는 대시보드가 실제로 읽는
- * 세 가지만, 값이 닫힌 태그로 낸다 ({@link ServiceMetrics}의 비용 설명).
+ * 이라 CloudWatch 차원 조합이 수십 개로 갈라진다는 것이다. 여기서는 운영에서 볼 세 가지만,
+ * 값이 닫힌 태그로 낸다 ({@link ServiceMetrics}의 비용 설명). 셋 다 읽는 경보가 없어 배포에서는
+ * CloudWatch로 내보내지 않는다 ({@code CloudWatchMetricsConfig.EXPORTED}, KAN-371).
  *
  * <h4>어디까지 세는가</h4>
  * <b>{@code /v0/**}만 센다.</b> ALB 헬스체크가 {@code /actuator/health}를 수 초마다 두드리므로
@@ -38,7 +39,7 @@ import java.util.concurrent.TimeUnit;
  * {@code CorrelationIdFilter} 바로 뒤다 ({@link HttpMetricsConfig}). 요청 제한 필터
  * ({@code UploadRateLimitFilter})보다 <b>바깥</b>이어야 그 필터가 끊은 429도 요청과 오류로
  * 세어진다 - 안쪽에 두면 한도를 넘긴 트래픽이 지표에서 통째로 사라져, 부하가 몰릴수록
- * 대시보드가 조용해진다.
+ * 지표가 조용해진다.
  */
 class HttpMetrics extends OncePerRequestFilter {
 

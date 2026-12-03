@@ -28,13 +28,3 @@ output "alarm_names" {
   ]
   description = "생성된 경보 이름 15종 (KAN-134의 ALB, RDS 3종 + KAN-165의 backend 서비스 2종 + KAN-36의 AI 4종 + KAN-38의 관측성 3종 + KAN-201의 AI 대상 그룹 1종 + KAN-272의 채점 불가 1종 + KAN-284의 결과 대기 1종). describe-alarms로 상태를 확인할 때 쓴다."
 }
-
-output "dashboard_name" {
-  value       = aws_cloudwatch_dashboard.ops.dashboard_name
-  description = "운영 대시보드 1개 (KAN-38). 콘솔 경로는 CloudWatch > 대시보드 > 이 이름이다."
-}
-
-output "dashboard_url" {
-  value       = "https://${data.aws_region.current.region}.console.aws.amazon.com/cloudwatch/home?region=${data.aws_region.current.region}#dashboards/dashboard/${aws_cloudwatch_dashboard.ops.dashboard_name}"
-  description = "운영 대시보드 바로가기 (KAN-38). apply 출력에서 복사해 쓴다."
-}

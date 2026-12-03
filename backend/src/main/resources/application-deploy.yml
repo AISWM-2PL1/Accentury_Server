@@ -57,8 +57,8 @@ accentury:
   translation:
     region: ap-northeast-2     # 번역 기록 버킷의 리전 (KAN-266) - 버킷이 없는 환경(staging)에서는 쓰이지 않는다.
 
-# CloudWatch 지표 내보내기 (KAN-36, CloudWatchMetricsConfig). accentury.* 지표만 1분마다 올린다 - 회로 상태
-# (accentury.ai.circuit.state)는 경보 ai-circuit-open(infra/modules/monitoring)이 본다. 네임스페이스는
+# CloudWatch 지표 내보내기 (KAN-36, CloudWatchMetricsConfig). 경보가 읽는 지표(CloudWatchMetricsConfig.EXPORTED, KAN-371)만
+# 1분마다 올린다 - 예를 들어 회로 상태(accentury.ai.circuit.state)는 경보 ai-circuit-open(infra/modules/monitoring)이 본다. 네임스페이스는
 # 호스트 역할의 PutMetricData 조건(compute 모듈)과 경보의 이름과 같아야 하고, 환경은 지표 차원(env)으로
 # 가른다 - 값은 기동 스크립트가 env.conf에서 backend.env로 넣는 ACCENTURY_ENV다.
 management:

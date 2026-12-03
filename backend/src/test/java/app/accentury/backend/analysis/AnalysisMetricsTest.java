@@ -14,9 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 /**
  * 분석 파이프라인 지표의 명세 (KAN-38 AC - 진행 중 건수와 타임아웃 알림, 혼잡 발동 비율, P95).
  * <p>
- * 값이 어떻게 갈라지는지만 본다. 게이지가 <b>등록되어 있는가</b>도 함께 보는 이유는, 경보와
- * 대시보드가 이름을 문자열로 적어 두기 때문이다 - 등록이 빠지면 그래프가 조용히 비고
- * 경보는 결측 처리 규칙에 따라 울거나 영영 울지 않는다.
+ * 값이 어떻게 갈라지는지만 본다. 게이지가 <b>등록되어 있는가</b>도 함께 보는 이유는, 경보가
+ * 이름을 문자열로 적어 두기 때문이다 - 등록이 빠지면 경보는 결측 처리 규칙에 따라 울거나
+ * 영영 울지 않는다.
  */
 class AnalysisMetricsTest {
 
@@ -67,7 +67,7 @@ class AnalysisMetricsTest {
 
         assertEquals(0.0, counter(ServiceMetrics.ANALYSIS_TIMEOUTS, "reason", "stuck"));
         assertNotNull(registry.find(ServiceMetrics.ANALYSIS_TIMEOUTS).tag("reason", "stuck").counter(),
-                "0건이어도 카운터는 등록되어 있어야 한다 - 없으면 대시보드가 0과 모름을 구분 못 한다");
+                "0건이어도 카운터는 등록되어 있어야 한다 - 없으면 경보가 0과 모름을 구분 못 한다");
     }
 
     @Test

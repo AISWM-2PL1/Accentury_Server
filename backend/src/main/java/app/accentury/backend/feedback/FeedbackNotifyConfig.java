@@ -60,7 +60,7 @@ class FeedbackNotifyConfig {
 
     /**
      * 폐기 카운터를 기동 시점에 등록한다 - 첫 폐기 때 만들면, 아무것도 버려지지 않은 동안 이
-     * 지표가 대시보드에 아예 없어 "0"과 "모름"이 구분되지 않는다 ({@code RateLimits}가 축별
+     * 지표가 아예 없어 "0"과 "모름"이 구분되지 않는다 ({@code RateLimits}가 축별
      * 429 카운터를 미리 등록하는 것과 같은 이유).
      */
     static Counter droppedCounter(MeterRegistry meterRegistry) {

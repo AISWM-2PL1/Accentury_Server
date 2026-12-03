@@ -49,7 +49,7 @@ class FeedbackNotifyConfigTest {
     @Test
     void 아무것도_버리지_않아도_카운터는_등록돼_있다() {
         // "0"과 "모름"을 구분하기 위한 사전 등록이다 - 첫 폐기 때 만들면 폐기가 없는 동안
-        // 대시보드에 지표가 아예 없다 (RateLimits의 429 카운터와 같은 이유).
+        // 지표가 아예 없다 (RateLimits의 429 카운터와 같은 이유).
         SimpleMeterRegistry registry = new SimpleMeterRegistry();
         ThreadPoolTaskExecutor executor = narrowExecutor(registry);
         try {
