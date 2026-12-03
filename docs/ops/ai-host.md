@@ -35,9 +35,9 @@ backend는 이 호스트에 없다. KAN-165 전의 backend 호스트(`accentury-
 
 | | ai 호스트 `accentury-{env}-ai` |
 | --- | --- |
-| 인스턴스 | ASG min 1 max 3 (tfvars `ai_max_size`), `c7i.xlarge` 두 환경 동일 (tfvars `ai_instance_type`). 8GB 메모리를 이 컨테이너 혼자 쓴다 (실모델 RSS 최대 6.2GB) |
+| 인스턴스 | ASG min 1 max 3 (tfvars `ai_max_size`), `c7i.large`(vCPU 2, 메모리 4GiB) 두 환경 동일 (tfvars `ai_instance_type`). 메모리를 이 컨테이너 혼자 쓴다 (Whisper small 이미지 RSS 최대 2.62GiB, KAN-364) |
 | 루트 볼륨 | 40GiB gp3 암호화 (tfvars `ai_root_volume_size`). 이미지 약 6GB x 2 공존 + pull 임시 공간 |
-| 컨테이너 메모리 상한 | `mem_limit: 7g`. 호스트 7.6GiB에서 OS와 에이전트 몫 0.6GiB를 뺀 값이다. 근거는 `docker-compose.ai.yml` 주석 |
+| 컨테이너 메모리 상한 | `mem_limit: 3g`. 호스트 3.73GiB에서 OS와 에이전트 몫을 뺀 값이다. 근거는 `docker-compose.ai.yml` 주석 |
 | 보안 그룹 | ai-sg (ai-alb-sg만 8000. ALB는 backend-sg만 8000) |
 | 컨테이너 | ai (호스트 8000, 내부 ALB만 닿는다) |
 | SSM 읽기 | `/accentury/{env}/ai`, `/accentury/{env}/ai/*`, `/accentury/{env}/IMAGE_TAG` 셋만 읽는다. 같은 역할에 붙은 `AmazonSSMManagedInstanceCore`(`modules/ai-host/main.tf`의 `ssm_core`)가 `ssm:GetParameter`, `ssm:GetParameters`를 `*`에 허용하지만, 인라인 정책의 `DenyOtherParameters`가 그 세 경로 밖의 `ssm:GetParameter*`를 명시 Deny로 막는다. 기동 스크립트가 읽는 것은 `/ai` 하위와 `IMAGE_TAG` 둘뿐이다. 이 호스트에 보내는 Run Command 문서에 `{{ssm:...}}`, `{{ssm-secure:...}}` 참조를 넣으면 에이전트가 인스턴스 역할로 읽으려다 AccessDenied가 난다. 퍼블릭 파라미터(`/aws/service/*`) 조회도 호스트 안에서는 막히므로 아래 AMI 갱신 절의 조회는 운영자 PC에서 한다 |
@@ -121,7 +121,7 @@ aws autoscaling resume-processes --auto-scaling-group-name "$(terraform output -
 `ai-disk-high`, `ai-mem-high`도 Maximum이다. 경보 전체 표는 관측성 문서에 있다.
 
 **비용.** 내부 ALB는 환경당 시간 요금 약 0.0225달러 + LCU(호출이 적어 최소)로 월 약 20달러다. 추가 인스턴스는
-늘어난 동안만 과금된다(c7i.xlarge 온디맨드, Spot 제외).
+늘어난 동안만 과금된다(c7i.large 온디맨드, Spot 제외).
 
 ## 기동 순서 (`accentury-up.sh`)
 
@@ -237,7 +237,7 @@ true)와 user_data의 "있으면 건너뛰기"(docker, compose 버전 검사)다
 | 실행 | `aws imagebuilder start-image-pipeline-execution --image-pipeline-arn "$(terraform -chdir=infra/envs/prod output -raw ai_ami_pipeline_arn)"` (약 20분). 결과는 `list-image-pipeline-images`, 실패 로그는 출력 `ai_ami_build_log_group` |
 | 부모 이미지 | SSM 퍼블릭 파라미터 참조 `ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64` - 빌드 때마다 그때의 최신 AL2023. Image Builder 관리형 AL2023 이미지는 이 리전에 DOCKER 형식뿐이라 못 쓴다 |
 | 컴포넌트 | `modules/ai-ami/component.yml` - docker 설치, compose 플러그인, SSM `/accentury/prod/IMAGE_TAG`를 읽어 ECR pull, docker 정지. user_data.sh.tftpl의 같은 단계를 옮긴 것이라 두 파일이 같은 결과를 만들어야 한다. 로그인 토큰은 AMI에 남기지 않는다 |
-| 빌드 인스턴스 | c7i.xlarge, prod 퍼블릭 서브넷, 전용 SG(인바운드 없음, 아웃바운드 443만), IMDSv2, 실패 시 종료. `resource_tags`에 `Name`은 예약 키라 못 넣는다 |
+| 빌드 인스턴스 | ai 호스트와 같은 타입(tfvars `ai_instance_type`, 지금 c7i.large), prod 퍼블릭 서브넷, 전용 SG(인바운드 없음, 아웃바운드 443만), IMDSv2, 실패 시 종료. `resource_tags`에 `Name`은 예약 키라 못 넣는다 |
 | 빌드 역할 | SSM 코어 + Image Builder 관리형 + ECR 읽기 + `IMAGE_TAG` 1개, 그 밖의 파라미터 읽기는 명시 Deny. `AmazonSSMManagedInstanceCore`가 `ssm:GetParameter`를 `*`에 허용하므로 Allow를 좁히는 것만으로는 경계가 서지 않는다. ai 호스트 역할도 같은 Deny를 둔다 (위 "호스트 사양") |
 | 루트 볼륨 | 20GiB gp3 암호화 - 호스트 시작 템플릿(40GiB)보다 작아야 띄울 수 있다 |
 | 이미지 테스트 | 끔 (staging instance refresh가 대신한다) |

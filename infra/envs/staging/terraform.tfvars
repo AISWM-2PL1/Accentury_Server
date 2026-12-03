@@ -14,12 +14,11 @@ private_subnet_cidrs = ["10.1.10.0/24", "10.1.11.0/24"]
 # backend는 EC2가 아니라 Fargate 서비스다 (KAN-165). 태스크 크기(0.5 vCPU / 2 GB)는 두 환경이 같아 모듈 기본값이다.
 db_instance_class = "db.t4g.micro"
 
-# AI 추론 호스트 (KAN-36). A단계 스텁 모드부터 c7i.xlarge (2026-09-01 결정). B단계(실모델, 2026-09-10)에서도
-# 유지한다 - KAN-57 채택안(Whisper bf16 + MFA align_one)의 1건 P95가 11.1초로 판정 게이트의 6초를 넘지만,
-# GPU(g4dn.xlarge)가 줄이는 것은 Whisper 6초뿐이고 MFA 3.9초는 CPU 작업이라 어느 인스턴스로도 3초(NFR-PF-01)에
-# 못 닿는다. 상향(c7i.2xlarge 또는 GPU)은 NFR 완화 논의와 KAN-204 stageMs(Whisper 대 MFA 비율)를 본 뒤 정한다.
-# RSS 최대 6.19GB는 8GB의 77%로 KAN-57 메모리 축(75%)을 살짝 넘지만 동시 처리가 1건 고정이라 그대로 둔다.
-ai_instance_type = "c7i.xlarge"
+# AI 추론 호스트 (KAN-36). c7i.large(vCPU 2, 메모리 4GiB)다 (KAN-370). Whisper를 파인튜닝 small(OpenVINO int8 QAT)로
+# 바꾸면서 c7i.xlarge에서 내렸다. KAN-364 c7i.large 실측(실발화 100건)은 model p50 3.52초, p95 4.29초, 프로세스 RSS 합계
+# 최대 2.62GiB다. 이전 Whisper large-v3 이미지(RSS 4.82GiB)는 이 타입에 들어가지 않으므로, 모델 태그를 되돌릴 때는 이 값도
+# c7i.xlarge로 함께 되돌린다 (ai/README.md "MFA 상주화와 OpenVINO int8"의 롤백).
+ai_instance_type = "c7i.large"
 # AI 호스트 AMI (KAN-246). AL2023 x86_64이고, 아래 값은 al2023-ami-2023.12.20260930.0-kernel-6.18-x86_64(맨 AL2023)다.
 # 월 1회 staging, prod 순으로 최신 값으로 바꾼다 - 바꾸면 인스턴스가 무중단으로 교체된다 (docs/ops/ai-host.md "AMI 갱신과 무중단 교체 (KAN-246)").
 # ai-ami 파이프라인이 구운 사전 적재 AMI(KAN-285, accentury-ai-host-<빌드 날짜>)는 넣지 않는다 - EBS 지연 로딩 때문에 부팅이

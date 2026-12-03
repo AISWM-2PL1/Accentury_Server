@@ -114,9 +114,9 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
          │   │   │ (ai-sg: ai-alb-sg만 8000)
          │   │   ▼
          │   │  ┌──────────────────────────────────────────────────────┐
-         │   │  │ ai 호스트 EC2 c7i.xlarge x86, ASG min 1 max 3            │
+         │   │  │ ai 호스트 EC2 c7i.large x86, ASG min 1 max 3             │
          │   │  │   PROCESSING >= 10 이면 +1, <= 1 이면 -1               │
-         │   │  │   루트 40GiB, ai 컨테이너 mem_limit 7g                 │
+         │   │  │   루트 40GiB, ai 컨테이너 mem_limit 3g                 │
          │   │  │   iptables DOCKER-USER: 컨테이너 → VPC 밖 egress DROP  │
          │   │  │   IMDSv2 hop limit 1, health 타이머 → CloudWatch       │
          │   │  │   docker compose (docker-compose.ai.yml)               │
@@ -195,7 +195,7 @@ Terraform 입력의 차이는 `diff -r infra/envs/staging infra/envs/prod`가 �
 | AI AMI 파이프라인 | 끔 | 켬(수동 실행, 쓰지 않음) | `ai_ami_pipeline_enabled` - `modules/ai-ami` |
 
 두 환경이 같은 값이라 표에서 뺀 것: backend 태스크 0.5 vCPU / 2 GB와 오토스케일링 1~3(`modules/fargate` 기본값), AI 호스트
-c7i.xlarge와 루트 40GiB(`ai_instance_type`, `ai_root_volume_size`), AI ASG max 3(`ai_max_size`), 음성 저장(`training_bucket_enabled`,
+c7i.large와 루트 40GiB(`ai_instance_type`, `ai_root_volume_size`), AI ASG max 3(`ai_max_size`), 음성 저장(`training_bucket_enabled`,
 접두사는 env 이름), 관리자 토큰과 내부 호출 토큰(환경별 난수, write-only).
 
 staging 설정으로 prod에 닿을 수 없는 이유: VPC가 분리돼 있고(피어링 없음), backend

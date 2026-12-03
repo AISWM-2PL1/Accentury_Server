@@ -101,8 +101,10 @@ def build(device: str, adapter=None):
     폴더). **가중치를 병합하지 않는다** — `merge_and_unload()` 는 bf16 으로 학습한 델타를
     float16 본체에 더하면서 반올림이 한 번 더 끼고, 그러면 무튜닝 조각과 조건이 달라진다.
     어댑터 없이 부르면 옛 동작 그대로다."""
-    if os.environ.get("ACCENTURY_WHISPER_OV_DIR"):      # OpenVINO int8 베타 이미지 - 이 환경 변수를 빼면 아래 torch 경로로 돈다
-        return _build_ov(os.environ["ACCENTURY_WHISPER_OV_DIR"]), REPO, "ov-int8", None
+    if os.environ.get("ACCENTURY_WHISPER_OV_DIR"):      # OpenVINO int8 이미지 - 이 환경 변수를 빼면 아래 torch 경로로 돈다
+        # 모델 이름은 modelVersion에 실린다. 파인튜닝 small IR(KAN-370)은 이미지가 이름을 환경 변수로 준다
+        name = os.environ.get("ACCENTURY_WHISPER_OV_MODEL") or REPO
+        return _build_ov(os.environ["ACCENTURY_WHISPER_OV_DIR"]), name, "ov-int8", None
     import torch
     from transformers import WhisperForConditionalGeneration, WhisperProcessor
     dt = dtype_for(device)

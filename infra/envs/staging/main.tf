@@ -226,7 +226,7 @@ module "fargate" {
 }
 
 # ai 호스트 - 내부 ALB 뒤 ASG(min 1, max = tfvars ai_max_size)의 전용 추론 EC2 (KAN-36, ALB와 오토스케일링은
-# KAN-201). 인스턴스 유형은 2026-09-01 결정으로 처음부터 c7i.xlarge이고, 루트 볼륨만 실모델 전환(B단계)에서
+# KAN-201). 인스턴스 유형은 c7i.large(KAN-370, 그 전에는 c7i.xlarge)이고, 루트 볼륨만 실모델 전환(B단계)에서
 # tfvars로 40GB가 된다. 스케일링 기준은 backend 지표(accentury.analysis.processing)라 그 네임스페이스를 넘긴다.
 module "ai_host" {
   source = "../../modules/ai-host"

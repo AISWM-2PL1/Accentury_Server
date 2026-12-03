@@ -17,7 +17,7 @@
 #     ai-unhealthy      AI 호스트의 health 프로브 실패 (호스트 타이머가 올리는 커스텀 지표)
 #     ai-circuit-open   backend의 AI 회로가 열렸다 (backend가 Micrometer로 올리는 커스텀 지표)
 #     ai-disk-high      AI 호스트 루트 볼륨 사용률 (B단계, 실모델 이미지 7GB x 2 공존 - 호스트 타이머 지표)
-#     ai-mem-high       AI 호스트 메모리 사용률, 호스트 대비 (B단계, 컨테이너 상한 7GiB 직전 신호 - 호스트 타이머 지표)
+#     ai-mem-high       AI 호스트 메모리 사용률, 호스트 대비 (컨테이너 상한 3GiB 직전 신호 - 호스트 타이머 지표)
 #
 # 전부 ap-northeast-2다. WAF 로그 그룹(KAN-149)만 us-east-1인데 그것은 CLOUDFRONT 스코프
 # 웹 ACL의 제약이고, 여기서 보는 ALB, RDS, ECS 지표는 리소스와 같은 서울 리전에 있다.
@@ -187,7 +187,7 @@ resource "aws_cloudwatch_metric_alarm" "rds_free_storage" {
 
 # ---- backend Fargate 서비스 경보 2종 (KAN-165) ----
 
-# KAN-134의 ec2-cpu-surplus(t3.small 초과 CPU 크레딧)는 backend EC2와 함께 사라졌다. ai EC2(c7i.xlarge)는
+# KAN-134의 ec2-cpu-surplus(t3.small 초과 CPU 크레딧)는 backend EC2와 함께 사라졌다. ai EC2(c7i.large)는
 # 버스트 계열이 아니라 크레딧 지표 자체가 없어 옮길 곳이 없다. 그 자리에 ECS 서비스의 표준 지표 둘을 둔다 -
 # 둘 다 Container Insights 없이 AWS/ECS 네임스페이스에 서비스 단위 평균으로 나온다.
 #
@@ -391,15 +391,15 @@ resource "aws_cloudwatch_metric_alarm" "ai_disk_high" {
   tags = { Name = "${local.name}-ai-disk-high" }
 }
 
-# 메모리 임계 90%는 <b>호스트 대비</b>다 (컨테이너 mem_limit 대비가 아니다 - 티켓 결정). 지키려는 것이
-# "호스트 OOM 킬러가 SSM 에이전트나 docker를 고르는" 상황이라 기준도 호스트 메모리다. 컨테이너 상한
-# 7GiB는 호스트 7.6GiB의 92%이므로 이 경보(90%)가 상한보다 먼저 운다 - 컨테이너가 죽기 직전에 메일이
-# 온다. 값은 (total - available) / total 이라 page cache는 사용으로 세지 않는다. 추론 1건이 도는 동안
-# 잠깐 오르는 것은 정상이므로 2회 연속을 요구하고, 임계는 KAN-57 RSS 재실측으로 다시 확정한다
-# (지금 값 6.19GB = 호스트의 81%).
+# 메모리 임계 85%는 <b>호스트 대비</b>다 (컨테이너 mem_limit 대비가 아니다 - 티켓 결정). 지키려는 것이
+# "호스트 OOM 킬러가 SSM 에이전트나 docker를 고르는" 상황이라 기준도 호스트 메모리다. c7i.large(KAN-370)에서
+# 컨테이너가 상한 3GiB에 닿으면 호스트 몫 약 0.35GB를 더해 호스트 3.73GiB의 약 90%이므로, 이 경보(85%)가
+# 상한보다 먼저 운다 - 컨테이너가 죽기 직전에 메일이 온다. 값은 (total - available) / total 이라 page cache는
+# 사용으로 세지 않는다. 추론 1건이 도는 동안 잠깐 오르는 것은 정상이므로 2회 연속을 요구한다. KAN-364
+# c7i.large 실측 110건 뒤 사용률은 약 73%(MemAvailable 1.02GiB)였다.
 resource "aws_cloudwatch_metric_alarm" "ai_memory_high" {
   alarm_name        = "${local.name}-ai-mem-high"
-  alarm_description = "accentury ${var.env}: AI 호스트의 메모리 사용률(호스트 대비)이 ${var.ai_memory_evaluation_periods}분 연속 ${var.ai_memory_threshold}%를 넘었습니다. 컨테이너 상한(7GiB) 직전입니다 - OOM으로 워커가 죽어 재적재가 반복되는지(ai 로그 그룹), RSS가 KAN-57 실측을 넘었는지 확인하세요. (KAN-36)"
+  alarm_description = "accentury ${var.env}: AI 호스트의 메모리 사용률(호스트 대비)이 ${var.ai_memory_evaluation_periods}분 연속 ${var.ai_memory_threshold}%를 넘었습니다. 컨테이너 상한(3GiB) 직전입니다 - OOM으로 워커가 죽어 재적재가 반복되는지(ai 로그 그룹), RSS가 KAN-364 실측(2.62GiB)을 넘었는지 확인하세요. (KAN-36, KAN-370)"
 
   namespace   = var.ai_metric_namespace
   metric_name = "MemoryUsedPercent"

@@ -45,7 +45,7 @@ variable "private_subnet_cidrs" {
 
 variable "ai_instance_type" {
   type        = string
-  description = "AI 추론 호스트 인스턴스 타입 (KAN-36). 2026-09-01 결정으로 A단계 스텁 모드부터 c7i.xlarge - 실모델(RSS 7.1GB, 지속 추론)에 t 계열은 탈락이고, 단계 전환에 인스턴스 교체를 없앤다. P95 미달 시 c7i.2xlarge 또는 g4dn.xlarge (KAN-57 실측 후)."
+  description = "AI 추론 호스트 인스턴스 타입 (KAN-36). c7i.large다 (KAN-370) - 파인튜닝 Whisper small 이미지의 RSS 최대 2.62GiB(KAN-364)가 4GiB에 들어간다. 지속 추론이라 t 계열은 쓰지 않는다. prod의 AMI 사전 적재 빌드 인스턴스(modules/ai-ami)도 이 값을 쓴다."
 }
 
 variable "ai_max_size" {

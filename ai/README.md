@@ -166,7 +166,7 @@ AI 서버는 backend와 다른 EC2에서 돕니다. 같은 compose 네트워크 
 Whisper, `gate`는 `align_transcript`, `align`은 MFA, `f0`는 `extract_utterance`, `scoring`은 `score_extracted`),
 가중치와 참조 분포와 패키지는 `26ac67a`와 같습니다. 모델 레포의 커밋 해시가 아니라
 `sha256("base=26ac67a" + 두 파일)[:7]`이라, 같은 패치가 모델 레포에 들어가 정식 해시로 올라오면 그 태그로
-바꿉니다. 지금 쓰는 태그는 `e382764`이고 `modelVersion`은 `track1-v3.4-2026-08-31b+e382764+whisper-large-v3+ov-int8`로 나옵니다.
+바꿉니다. 지금 쓰는 태그는 `7860a53`이고 `modelVersion`은 `track1-v3.4-2026-08-31b+7860a53+whisper-small-qat+ov-int8`로 나옵니다.
 
 콜드/웜은 **그 워커에서 MFA가 처음 실제로 돈 요청까지인가**입니다. 가중치는 워밍업에서
 이미 올라와 있어도 전달본 안쪽의 지연 초기화가 첫 채점에서 한 번 일어나고, 그 실체는 MFA 첫 실행입니다
@@ -184,17 +184,19 @@ Whisper, `gate`는 `align_transcript`, `align`은 MFA, `f0`는 `extract_utteranc
 
 ### MFA 상주화와 OpenVINO int8
 
-지금 모델 태그 `e382764`(`ai/Dockerfile`의 `MODEL_TAG`)는 `f77011c`에 아래를 더한 이미지입니다.
+지금 모델 태그 `7860a53`(`ai/Dockerfile`의 `MODEL_TAG`)는 `f77011c`에 아래를 더한 이미지입니다.
 
 | 항목 | 내용 |
 | --- | --- |
 | MFA | 상주 프로세스가 요청마다 fork한 자식이 정렬합니다. |
-| Whisper | OpenVINO int8로 추론합니다. 스레드는 `ACCENTURY_WHISPER_OV_THREADS=2`입니다. |
-| 제거 | 기존 Whisper 가중치와 기본 파이썬 torch를 뺐습니다. |
+| Whisper | 경남 사투리로 파인튜닝(LoRA)하고 QAT(W8A8)로 양자화한 Whisper small을 OpenVINO int8로 추론합니다. 스레드는 `ACCENTURY_WHISPER_OV_THREADS=2`입니다. |
+| 제거 | 기존 Whisper large-v3 가중치와 기본 파이썬 torch를 뺐습니다. |
 
 원본 파일은 `model-patch/`에 있습니다. `model-patch/build.sh`로 다시 만들고, 태그는 `sha256("base=f77011c" + 빌드 입력 파일)[:7]`입니다.
 OpenVINO 패키지는 `ov.lock`(해시 포함)으로 설치합니다. 패키지를 바꿀 때는 `ov.requirements`와 `ov.constraints`를 고친 뒤 아래 명령으로
-잠금 파일을 다시 만듭니다. OpenVINO IR은 ECR의 `ai-model:6415e0d`에서 가져오고, IR을 새로 만들 때는 `model-patch/export_ir.py`를 씁니다.
+잠금 파일을 다시 만듭니다. Whisper IR은 모델 레포 `648cfc1`의 실험 이미지 `ai-model:whisper-small-qat-20261107-v1`에서 int8 encoder, decoder와
+전처리, 토크나이저, 생성 설정 파일만 가져옵니다(`Dockerfile`의 `IR_TAG`). 그 태그가 ECR에서 지워지면 이 이미지를 다시 만들 수 없으므로 지우지 않습니다.
+`model-patch/export_ir.py`는 이전 Whisper large-v3 IR을 만든 스크립트입니다.
 
 ```bash
 cd ai/model-patch
@@ -217,19 +219,34 @@ fork한 자식이 정렬합니다. 한 프로세스에서 연달아 정렬하면
 
 **OpenVINO int8.** OpenVINO 패키지는 transformers 5.5가 필요해 모델 파이썬(4.57)에 섞지 않고 `/opt/venv-ov`에 둡니다. 워커의
 `track2_asr.py`가 이 환경의 `ov_asr.py`를 상주 프로세스로 띄워 파이프로 음성을 넘깁니다. 상주 프로세스는 워커가 죽으면 같이 죽습니다. 반대로 상주 프로세스가 죽으면 그 요청은 실패하고 워커가 내려가며, 다음 요청이 새로 적재합니다.
-`INFERENCE_NUM_THREADS`를 3이나 4로 쓰려면 `ENABLE_HYPER_THREADING`도 켜야 하는데, c7i.xlarge(물리 코어 2개)에서는 2보다 느립니다.
 
-프로세스 RSS 합계는 약 4.8GiB이고 그중 약 1.8GiB가 모델 파일 매핑입니다. `docker stats`는 비활성 파일 캐시를 빼고 보여 주므로
-메모리를 비교할 때는 프로세스 RSS를 봅니다.
+small IR의 decoder는 KV cache가 없어(입력은 `input_ids`와 `encoder_hidden_states`, 출력은 logits) optimum의
+`OVModelForSpeechSeq2Seq`로 읽지 못합니다. 그래서 `ov_asr.py`는 모델 레포 `src/whisper_qat/evaluate.py`의 Recognizer와 같은
+greedy 루프를 돌고, 매 단계 지금까지의 토큰 전체를 decoder에 다시 넣습니다. OpenVINO 설정은 `PERFORMANCE_HINT=LATENCY`,
+스레드 2이고 평가 코드의 f32, ACCURACY 설정은 쓰지 않습니다. 모델 이름은 이미지의 `ACCENTURY_WHISPER_OV_MODEL`이 정하고
+`modelVersion`에 실립니다.
 
-**롤백.** 이미지에 torch 경로가 없어서 아래 순서로 되돌립니다.
+c7i.large에서 실발화 100건을 잰 값입니다. 시간은 초, 메모리는 GiB입니다.
 
-1. 한 PR에서 `ai/Dockerfile`의 `MODEL_TAG`를 `f77011c`로, `application.yml`의 `congestion-threshold`를 6으로 바꿉니다.
-2. 같은 PR에서 `scale_out_threshold`를 6으로, `analysis_backlog_threshold`를 12로 바꿉니다.
-3. 병합과 배포 뒤 두 환경에 Terraform을 apply합니다.
+| 항목 | 값 |
+| --- | --- |
+| model p50, p95 | 3.52, 4.29 |
+| transcribe p50 | 2.63 |
+| 대본 CER (부호 제외) | 20.10% (이전 Whisper large-v3 이미지는 12.17%) |
+| 프로세스 RSS 합계 | 110건 뒤 2.44, 최대(VmHWM 합) 2.62 |
 
-옛 이미지는 1대 처리량이 분당 약 6건이라 임계값을 그대로 두면 대기가 약 2배가 됩니다. MFA 상주화만 끄려면
-컨테이너에 `ACCENTURY_MFA_MODE=align_one`을 줍니다. `modelVersion`의 코드 해시와 `ov-int8`로 이 이미지가 채점한 결과를 가를 수 있습니다.
+`docker stats`는 비활성 파일 캐시를 빼고 보여 주므로 메모리를 비교할 때는 프로세스 RSS를 봅니다.
+
+**롤백.** 이전 이미지 `e382764`(Whisper large-v3 OpenVINO int8)는 RSS 합계가 약 4.8GiB라 c7i.large에 들어가지 않습니다. 그래서
+인스턴스 타입과 함께 되돌립니다.
+
+1. 한 PR에서 `ai/Dockerfile`의 `MODEL_TAG`를 `e382764`로, 두 환경 tfvars `ai_instance_type`을 `c7i.xlarge`로,
+   `infra/modules/ai-host/docker-compose.ai.yml`의 `mem_limit`을 `7g`로, monitoring 모듈 `ai_memory_threshold`를 90으로 바꿉니다.
+2. 병합 뒤 그 환경에 Terraform을 먼저 apply해 c7i.xlarge로 바꾸고, 그다음 이미지를 배포합니다. 순서가 바뀌면 c7i.large에서
+   `e382764`가 메모리 부족으로 뜨지 않아 배포가 롤백됩니다.
+
+`e382764`의 1대 처리량은 분당 약 11건으로 지금보다 적지만 자동 확장 임계값(10)은 그대로 둬도 됩니다. MFA 상주화만 끄려면
+컨테이너에 `ACCENTURY_MFA_MODE=align_one`을 줍니다. `modelVersion`의 코드 해시와 모델 이름으로 이 이미지가 채점한 결과를 가를 수 있습니다.
 
 ### 엔진 쪽 계약
 

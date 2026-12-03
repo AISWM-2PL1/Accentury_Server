@@ -169,8 +169,8 @@ variable "ai_disk_evaluation_periods" {
 
 variable "ai_memory_threshold" {
   type        = number
-  description = "AI 호스트 메모리 사용률(%, 호스트 대비) 상한 (KAN-36 B단계). 컨테이너 mem_limit 7GiB가 호스트 7.6GiB의 92%라 90이면 컨테이너가 상한에 닿기 전에 운다. KAN-57 RSS 재실측(지금 6.19GB = 81%)으로 재확정한다."
-  default     = 90
+  description = "AI 호스트 메모리 사용률(%, 호스트 대비) 상한 (KAN-36, KAN-370). c7i.large에서 컨테이너가 mem_limit 3GiB에 닿으면 호스트 몫을 더해 호스트 3.73GiB의 약 90%라, 85면 컨테이너가 상한에 닿기 전에 운다. KAN-364 c7i.large 실측 110건 뒤 사용률은 약 73%다."
+  default     = 85
 
   validation {
     condition     = var.ai_memory_threshold > 0 && var.ai_memory_threshold <= 100
