@@ -240,10 +240,14 @@ c7i.large에서 실발화 100건을 잰 값입니다. 시간은 초, 메모리�
 **롤백.** 이전 이미지 `e382764`(Whisper large-v3 OpenVINO int8)는 RSS 합계가 약 4.8GiB라 c7i.large에 들어가지 않습니다. 그래서
 인스턴스 타입과 함께 되돌립니다.
 
-1. 한 PR에서 `ai/Dockerfile`의 `MODEL_TAG`를 `e382764`로, 두 환경 tfvars `ai_instance_type`을 `c7i.xlarge`로,
-   `infra/modules/ai-host/docker-compose.ai.yml`의 `mem_limit`을 `7g`로, monitoring 모듈 `ai_memory_threshold`를 90으로 바꿉니다.
-2. 병합 뒤 그 환경에 Terraform을 먼저 apply해 c7i.xlarge로 바꾸고, 그다음 이미지를 배포합니다. 순서가 바뀌면 c7i.large에서
-   `e382764`가 메모리 부족으로 뜨지 않아 배포가 롤백됩니다.
+PR을 둘로 나눕니다. `ai/`가 바뀐 커밋이 Dev에 들어가면 Image Deploy가 곧바로 staging에 배포하므로, 한 PR로 합치면
+apply보다 이미지 배포가 먼저 일어납니다. 그러면 c7i.large에서 `e382764`가 메모리 부족으로 뜨지 않아 배포가 롤백됩니다.
+
+1. 인프라 PR: 두 환경 tfvars `ai_instance_type`을 `c7i.xlarge`로, `infra/modules/ai-host/docker-compose.ai.yml`의 `mem_limit`을
+   `7g`로, monitoring 모듈 `ai_memory_threshold`를 90으로 바꿉니다. `infra/`만 바뀌므로 Image Deploy는 돌지 않습니다.
+2. 병합 뒤 두 환경에 Terraform을 apply합니다. AI 호스트가 c7i.xlarge로 교체되고 지금 이미지가 그대로 뜹니다.
+3. 이미지 PR: `ai/Dockerfile`의 `MODEL_TAG`를 `e382764`로 바꿉니다. 병합하면 Image Deploy가 staging에 배포하고, prod는
+   Release 승격으로 바뀝니다.
 
 `e382764`의 1대 처리량은 분당 약 11건으로 지금보다 적지만 자동 확장 임계값(10)은 그대로 둬도 됩니다. MFA 상주화만 끄려면
 컨테이너에 `ACCENTURY_MFA_MODE=align_one`을 줍니다. `modelVersion`의 코드 해시와 모델 이름으로 이 이미지가 채점한 결과를 가를 수 있습니다.

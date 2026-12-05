@@ -82,8 +82,9 @@ services:
     # 상한의 뜻은 "여기서부터는 컨테이너 안에서만 죽는다"이다. 상한이 없으면 호스트 OOM 킬러가 아무
     # 프로세스나 고르므로 SSM 에이전트나 docker가 죽어 배포와 진단 경로까지 잃는다. 상한이 있으면 cgroup
     # OOM이 컨테이너 안 프로세스를 죽이고 - 추론 워커면 앱이 재적재(31초)하고, 서버 프로세스면 docker가
-    # 다시 띄운다(restart: unless-stopped). 호스트 메모리 경보(monitoring 모듈 ai-mem-high, 85%)가 상한에 닿는
-    # 지점(상한 3GiB + 호스트 몫 약 0.35GB = 호스트의 약 90%)보다 아래라 죽기 전에 먼저 운다. 값을 바꾸면 RSS
+    # 다시 띄운다(restart: unless-stopped). 호스트 메모리 경보(monitoring 모듈 ai-mem-high, 82%)는 컨테이너가 약
+    # 2.7GiB일 때 울려 상한에 닿는 지점(상한 3GiB + 호스트 몫 약 0.35GB = 호스트의 약 90%)보다 아래다. 다만 경보는
+    # 1분 최대값 2회 연속이라 1분 안에 치솟는 급증은 경보보다 OOM이 먼저일 수 있다. 값을 바꾸면 RSS
     # 재실측과 그 경보 임계를 함께 본다. 이 값은 mem_limit이라 swap 상한(memswap_limit)은 따로 없고 호스트에 swap도 없다.
     mem_limit: 3g
     logging: *log
