@@ -391,12 +391,15 @@ resource "aws_cloudwatch_metric_alarm" "ai_disk_high" {
   tags = { Name = "${local.name}-ai-disk-high" }
 }
 
-# 메모리 임계 85%는 <b>호스트 대비</b>다 (컨테이너 mem_limit 대비가 아니다 - 티켓 결정). 지키려는 것이
+# 메모리 임계 82%는 <b>호스트 대비</b>다 (컨테이너 mem_limit 대비가 아니다 - 티켓 결정). 지키려는 것이
 # "호스트 OOM 킬러가 SSM 에이전트나 docker를 고르는" 상황이라 기준도 호스트 메모리다. c7i.large(KAN-370)에서
-# 컨테이너가 상한 3GiB에 닿으면 호스트 몫 약 0.35GB를 더해 호스트 3.73GiB의 약 90%이므로, 이 경보(85%)가
-# 상한보다 먼저 운다 - 컨테이너가 죽기 직전에 메일이 온다. 값은 (total - available) / total 이라 page cache는
-# 사용으로 세지 않는다. 추론 1건이 도는 동안 잠깐 오르는 것은 정상이므로 2회 연속을 요구한다. KAN-364
-# c7i.large 실측 110건 뒤 사용률은 약 73%(MemAvailable 1.02GiB)였다.
+# 호스트 몫은 약 0.35GB라 82%(호스트 3.73GiB 중 약 3.06GiB)는 컨테이너가 약 2.7GiB일 때 울린다. 컨테이너 상한
+# 3GiB까지 약 0.3GiB가 남고, KAN-364 실측 최대(프로세스 RSS 합 2.62GiB, 호스트의 약 79%)보다는 위라 정상 부하로는
+# 울지 않는다. 85%였을 때는 상한까지 약 0.18GiB뿐이라 낮췄다 (PR #90 리뷰). 값은 (total - available) / total 이라
+# page cache는 사용으로 세지 않는다. 추론 1건이 도는 동안 잠깐 오르는 것은 정상이므로 1분 최대값 2회 연속을
+# 요구한다. 그래서 1분 안에 상한까지 치솟는 급증은 경보 없이 컨테이너 OOM으로 끝날 수 있다 - 그때는 워커
+# 재적재(31초)와 요청 재시도로 회복하고, 호스트는 mem_limit이 지킨다. KAN-364 c7i.large 실측 110건 뒤 사용률은
+# 약 73%(MemAvailable 1.02GiB)였다.
 resource "aws_cloudwatch_metric_alarm" "ai_memory_high" {
   alarm_name        = "${local.name}-ai-mem-high"
   alarm_description = "accentury ${var.env}: AI 호스트의 메모리 사용률(호스트 대비)이 ${var.ai_memory_evaluation_periods}분 연속 ${var.ai_memory_threshold}%를 넘었습니다. 컨테이너 상한(3GiB) 직전입니다 - OOM으로 워커가 죽어 재적재가 반복되는지(ai 로그 그룹), RSS가 KAN-364 실측(2.62GiB)을 넘었는지 확인하세요. (KAN-36, KAN-370)"
