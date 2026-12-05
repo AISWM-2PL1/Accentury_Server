@@ -5,7 +5,7 @@ import java.util.Optional;
 /**
  * 번역 방향 (KAN-316, 명세서 §3.18) - 요청과 응답의 {@code direction} 값, 번역 기록의 {@code direction} 필드, 지표
  * {@code accentury.translation.requests}의 태그 {@code direction}이다. {@link #apiValue}는 정본이라 바꾸면 클라이언트와
- * 기록과 대시보드가 갈라진다.
+ * 기록과 지표가 갈라진다.
  */
 public enum TranslationDirection {
 

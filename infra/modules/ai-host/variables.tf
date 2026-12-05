@@ -30,7 +30,7 @@ variable "ami_id" {
 
 variable "instance_type" {
   type        = string
-  description = "인스턴스 타입. x86_64 전제 - 이미지도 linux/amd64로 빌드해야 한다. c7i.xlarge (KAN-36, 2026-09-01 결정으로 A단계부터)."
+  description = "인스턴스 타입. x86_64 전제 - 이미지도 linux/amd64로 빌드해야 한다. 두 환경 tfvars c7i.large (KAN-370). 바꾸면 docker-compose.ai.yml의 mem_limit과 monitoring 모듈 ai_memory_threshold를 함께 본다."
 }
 
 variable "ssm_prefix" {
@@ -104,7 +104,7 @@ variable "min_size" {
 
 variable "max_size" {
   type        = number
-  description = "ASG 최대 대수 (KAN-201). 두 환경 tfvars 3. 계정의 On-Demand Standard vCPU 쿼터 256(2026-09-11 실측)에서 c7i.xlarge(4 vCPU)는 두 환경 합산 64대까지 가능하므로 이 값은 비용 상한이지 쿼터 한계가 아니다. min_size 이상이어야 한다."
+  description = "ASG 최대 대수 (KAN-201). 두 환경 tfvars 3. 계정의 On-Demand Standard vCPU 쿼터 256(2026-09-11 실측)에서 c7i.large(2 vCPU)는 두 환경 합산 128대까지 가능하므로 이 값은 비용 상한이지 쿼터 한계가 아니다. min_size 이상이어야 한다."
   default     = 1
 
   validation {

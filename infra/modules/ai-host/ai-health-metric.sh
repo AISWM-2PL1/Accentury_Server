@@ -38,7 +38,7 @@ metric_data="MetricName=Healthy,Dimensions=[{Name=env,Value=$ACCENTURY_ENV}],Val
 # 디스크는 루트 파일시스템 하나다. ai 이미지(7GB)와 docker 사본 로그, 임시 오디오가 전부 루트 볼륨에 있고
 # 다른 마운트는 없다. df의 Use%는 이미 예약 블록을 뺀 정수 백분율이라 그대로 쓴다.
 #
-# 메모리는 호스트 전체 대비 (total - available) / total 이다. 컨테이너 mem_limit(7GiB) 대비가 아니라 호스트
+# 메모리는 호스트 전체 대비 (total - available) / total 이다. 컨테이너 mem_limit(3GiB) 대비가 아니라 호스트
 # 대비인 이유는 티켓 결정 그대로다 - 경보가 지키려는 것은 "호스트 OOM 킬러가 SSM 에이전트나 docker를
 # 고르는" 상황이고 그 기준은 호스트 메모리다. available(page cache 회수분 포함)을 쓰므로 캐시로 찬 메모리는
 # 사용으로 세지 않는다. 값은 정수로 내림한다.

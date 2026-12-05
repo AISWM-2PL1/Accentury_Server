@@ -36,7 +36,7 @@ prod는 무인으로 돈다. 서버가 죽은 것을 사용자보다 먼저 알�
 | `ai-unhealthy` | `accentury/ai` `Healthy` (차원 env, ai 호스트 타이머) | 1분 최대 < 1이 3회 연속 | `breaching` | | KAN-36, 통계는 KAN-201 |
 | `ai-circuit-open` | `accentury/backend` `accentury.ai.circuit.state.value` (차원 env, backend Micrometer) | 1분 최대 >= 2(열림)가 2회 연속 | `notBreaching` | | KAN-36 |
 | `ai-disk-high` | `accentury/ai` `RootDiskUsedPercent` (차원 env, ai 호스트 타이머) | 1분 최대 >= 80%가 3회 연속 | `notBreaching` | 예 | KAN-36 B단계 |
-| `ai-mem-high` | `accentury/ai` `MemoryUsedPercent` (차원 env, 호스트 대비, ai 호스트 타이머) | 1분 최대 >= 90%가 2회 연속 | `notBreaching` | | KAN-36 B단계 |
+| `ai-mem-high` | `accentury/ai` `MemoryUsedPercent` (차원 env, 호스트 대비, ai 호스트 타이머) | 1분 최대 >= 82%가 2회 연속 | `notBreaching` | | KAN-36 B단계, KAN-370 |
 | `ai-temp-residue` | `accentury/ai` `TempFiles` | 5분 최대 >= 20이 2회 연속 | `notBreaching` | | KAN-38 |
 | `analysis-backlog-high` | `accentury.analysis.processing.value` | 1분 최대 >= 12가 5회 연속 | `notBreaching` | | KAN-38, 임계 KAN-172 |
 | `analysis-timeouts-high` | `accentury.analysis.timeouts.count` (stuck + lost 합) | 5분 합 > 5 | `notBreaching` | | KAN-38 |
@@ -44,7 +44,7 @@ prod는 무인으로 돈다. 서버가 죽은 것을 사용자보다 먼저 알�
 | `translation-quota-exhausted` | `accentury.translation.llm.calls.count` (outcome rate_limited) | 5분 합 > 0 | `notBreaching` | | KAN-266 |
 | `result-wait-high` | `accentury.result.wait.percentile.value` (phi 0.95) | 1분 최대 >= 30초가 3회 연속 | `notBreaching` | 예 | KAN-284 |
 
-앞의 열 개는 "서버가 죽었다"를 알리는 층이고, 뒤의 여섯 개는 "서버는 살아 있는데 파이프라인이 고장 났다"를 보는 관측성 층이다. 관측성 경보의 임계 근거와 대시보드는 [observability.md](./observability.md)에 있다.
+앞의 열 개는 "서버가 죽었다"를 알리는 층이고, 뒤의 여섯 개는 "서버는 살아 있는데 파이프라인이 고장 났다"를 보는 관측성 층이다. 관측성 경보의 임계 근거와 지표는 [observability.md](./observability.md)에 있다.
 
 AI 호스트가 내부 ALB 뒤에 있으므로(KAN-201) "받아 줄 healthy AI가 없다"의 정본은 `ai-alb-no-healthy-host`다. 대상 그룹 상태 검사가 준비 상태 게이트(`/internal/v0/health`, 워밍업 전 503)를 보므로 모델이 적재된 대상만 센다. `ai-unhealthy`는 ALB나 대상 그룹 자체가 사라진 경우까지 덮는 이중 안전망이다. 통계가 Maximum인 이유는 인스턴스가 여럿이면 같은 차원(env)으로 섞여 올라오기 때문이고, `Maximum < 1`은 "어느 인스턴스도 healthy가 아니다"라는 뜻이다.
 
@@ -184,9 +184,9 @@ aws ec2 terminate-instances --instance-ids "$id"
 
 ### AI 호스트 자원 경보 (`ai-disk-high`, `ai-mem-high`)
 
-임계를 잠깐 낮춰 실증한다. `put-metric-alarm`으로 임계만 낮춰(예: 디스크 80 -> 20, 메모리 90 -> 50)
+임계를 잠깐 낮춰 실증한다. `put-metric-alarm`으로 임계만 낮춰(예: 디스크 80 -> 20, 메모리 82 -> 50)
 ALARM을 보고, `terraform apply`가 그 드리프트를 되돌리는 것으로 OK를 본다. **실증 뒤 반드시 apply로 임계를 되돌리고** `terraform plan`이 No changes인지 본다. 디스크를 실제로
-채우는 방법(`fallocate`)도 지표 경로가 같아 결과가 다르지 않다. 실제 임계(80, 90)로 ALARM이 서는
+채우는 방법(`fallocate`)도 지표 경로가 같아 결과가 다르지 않다. 실제 임계(80, 82)로 ALARM이 서는
 데는 조건 길이(디스크 3분, 메모리 2분)가 더해진다.
 
 ## 슬랙 알림 (KAN-273)

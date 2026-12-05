@@ -5,7 +5,8 @@
 #   ai/model-patch/build.sh --push    ECR accentury/ai-model:<태그>로 올린다
 #
 # 태그는 모델 레포 커밋이 아니라 sha256("base=<BASE_TAG>" + 빌드 입력 파일)의 앞 7자리다. ECR 태그가 IMMUTABLE이라
-# 같은 태그가 이미 있으면 push하지 않는다. OpenVINO int8 IR은 ECR의 ai-model:6415e0d에서 가져온다.
+# 같은 태그가 이미 있으면 push하지 않는다. Whisper IR은 ECR의 ai-model:whisper-small-qat-20261107-v1에서 가져온다(KAN-370).
+# IR 출처 태그는 Dockerfile의 ARG IR_TAG 기본값이라 해시에 들어간다. --build-arg로 바꾸지 말고 Dockerfile을 고친다.
 set -euo pipefail
 cd "$(dirname "$0")"
 

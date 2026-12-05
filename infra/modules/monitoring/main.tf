@@ -17,7 +17,7 @@
 #     ai-unhealthy      AI 호스트의 health 프로브 실패 (호스트 타이머가 올리는 커스텀 지표)
 #     ai-circuit-open   backend의 AI 회로가 열렸다 (backend가 Micrometer로 올리는 커스텀 지표)
 #     ai-disk-high      AI 호스트 루트 볼륨 사용률 (B단계, 실모델 이미지 7GB x 2 공존 - 호스트 타이머 지표)
-#     ai-mem-high       AI 호스트 메모리 사용률, 호스트 대비 (B단계, 컨테이너 상한 7GiB 직전 신호 - 호스트 타이머 지표)
+#     ai-mem-high       AI 호스트 메모리 사용률, 호스트 대비 (컨테이너 상한 3GiB 직전 신호 - 호스트 타이머 지표)
 #
 # 전부 ap-northeast-2다. WAF 로그 그룹(KAN-149)만 us-east-1인데 그것은 CLOUDFRONT 스코프
 # 웹 ACL의 제약이고, 여기서 보는 ALB, RDS, ECS 지표는 리소스와 같은 서울 리전에 있다.
@@ -187,7 +187,7 @@ resource "aws_cloudwatch_metric_alarm" "rds_free_storage" {
 
 # ---- backend Fargate 서비스 경보 2종 (KAN-165) ----
 
-# KAN-134의 ec2-cpu-surplus(t3.small 초과 CPU 크레딧)는 backend EC2와 함께 사라졌다. ai EC2(c7i.xlarge)는
+# KAN-134의 ec2-cpu-surplus(t3.small 초과 CPU 크레딧)는 backend EC2와 함께 사라졌다. ai EC2(c7i.large)는
 # 버스트 계열이 아니라 크레딧 지표 자체가 없어 옮길 곳이 없다. 그 자리에 ECS 서비스의 표준 지표 둘을 둔다 -
 # 둘 다 Container Insights 없이 AWS/ECS 네임스페이스에 서비스 단위 평균으로 나온다.
 #
@@ -391,15 +391,18 @@ resource "aws_cloudwatch_metric_alarm" "ai_disk_high" {
   tags = { Name = "${local.name}-ai-disk-high" }
 }
 
-# 메모리 임계 90%는 <b>호스트 대비</b>다 (컨테이너 mem_limit 대비가 아니다 - 티켓 결정). 지키려는 것이
-# "호스트 OOM 킬러가 SSM 에이전트나 docker를 고르는" 상황이라 기준도 호스트 메모리다. 컨테이너 상한
-# 7GiB는 호스트 7.6GiB의 92%이므로 이 경보(90%)가 상한보다 먼저 운다 - 컨테이너가 죽기 직전에 메일이
-# 온다. 값은 (total - available) / total 이라 page cache는 사용으로 세지 않는다. 추론 1건이 도는 동안
-# 잠깐 오르는 것은 정상이므로 2회 연속을 요구하고, 임계는 KAN-57 RSS 재실측으로 다시 확정한다
-# (지금 값 6.19GB = 호스트의 81%).
+# 메모리 임계 82%는 <b>호스트 대비</b>다 (컨테이너 mem_limit 대비가 아니다 - 티켓 결정). 지키려는 것이
+# "호스트 OOM 킬러가 SSM 에이전트나 docker를 고르는" 상황이라 기준도 호스트 메모리다. c7i.large(KAN-370)에서
+# 호스트 몫은 약 0.35GB라 82%(호스트 3.73GiB 중 약 3.06GiB)는 컨테이너가 약 2.7GiB일 때 울린다. 컨테이너 상한
+# 3GiB까지 약 0.3GiB가 남고, KAN-364 실측 최대(프로세스 RSS 합 2.62GiB, 호스트의 약 79%)보다는 위라 정상 부하로는
+# 울지 않는다. 85%였을 때는 상한까지 약 0.18GiB뿐이라 낮췄다 (PR #90 리뷰). 값은 (total - available) / total 이라
+# page cache는 사용으로 세지 않는다. 추론 1건이 도는 동안 잠깐 오르는 것은 정상이므로 1분 최대값 2회 연속을
+# 요구한다. 그래서 1분 안에 상한까지 치솟는 급증은 경보 없이 컨테이너 OOM으로 끝날 수 있다 - 그때는 워커
+# 재적재(31초)와 요청 재시도로 회복하고, 호스트는 mem_limit이 지킨다. KAN-364 c7i.large 실측 110건 뒤 사용률은
+# 약 73%(MemAvailable 1.02GiB)였다.
 resource "aws_cloudwatch_metric_alarm" "ai_memory_high" {
   alarm_name        = "${local.name}-ai-mem-high"
-  alarm_description = "accentury ${var.env}: AI 호스트의 메모리 사용률(호스트 대비)이 ${var.ai_memory_evaluation_periods}분 연속 ${var.ai_memory_threshold}%를 넘었습니다. 컨테이너 상한(7GiB) 직전입니다 - OOM으로 워커가 죽어 재적재가 반복되는지(ai 로그 그룹), RSS가 KAN-57 실측을 넘었는지 확인하세요. (KAN-36)"
+  alarm_description = "accentury ${var.env}: AI 호스트의 메모리 사용률(호스트 대비)이 ${var.ai_memory_evaluation_periods}분 연속 ${var.ai_memory_threshold}%를 넘었습니다. 컨테이너 상한(3GiB) 직전입니다 - OOM으로 워커가 죽어 재적재가 반복되는지(ai 로그 그룹), RSS가 KAN-364 실측(2.62GiB)을 넘었는지 확인하세요. (KAN-36, KAN-370)"
 
   namespace   = var.ai_metric_namespace
   metric_name = "MemoryUsedPercent"
@@ -440,15 +443,15 @@ resource "aws_cloudwatch_metric_alarm" "ai_memory_high" {
 # 18이다. 그 9라는 상한이 바뀌면(워커 수, 오토스케일링 상한) 여기도 함께 본다.
 #
 # 정확한 고장 신호는 잔존 시간(TempOldestAge)이다 - 보존 기간 30분을 넘긴 파일은 삭제가 실패한
-# 것뿐이다. 다만 티켓 AC가 "잔존 파일 수 임계치"라 경보는 건수로 걸고, 잔존 시간은 대시보드에
-# 함께 그려 원인을 가르게 한다 (건수만 오르면 부하, 시간까지 오르면 청소 잡 고장).
+# 것뿐이다. 다만 티켓 AC가 "잔존 파일 수 임계치"라 경보는 건수로 걸고, 잔존 시간은 경보가 울렸을 때
+# 지표를 직접 조회해 원인을 가른다 (건수만 오르면 부하, 시간까지 오르면 청소 잡 고장).
 #
 # treat_missing_data = "notBreaching": 호스트 타이머가 값을 못 읽으면 이 지표를 아예 올리지 않는다
 # (스크립트가 0으로 덮지 않는다 - 0은 "깨끗하다"라서 조회가 막힌 순간에 경보가 조용해진다).
 # 그 결측은 잔존이 쌓인 것과 다르고, 타이머나 호스트 자체가 죽은 것은 ai-unhealthy가 잡는다.
 resource "aws_cloudwatch_metric_alarm" "ai_temp_residue" {
   alarm_name        = "${local.name}-ai-temp-residue"
-  alarm_description = "accentury ${var.env}: AI 호스트의 임시 디렉터리에 파일이 ${var.ai_temp_residue_threshold}개 이상 남아 있습니다. 청소 잡(KAN-27)이 막혔는지, 원본 음성이 파기되지 않고 있는지 확인하세요. 대시보드의 최장 잔존 시간이 30분을 넘었으면 삭제 실패입니다. (KAN-38)"
+  alarm_description = "accentury ${var.env}: AI 호스트의 임시 디렉터리에 파일이 ${var.ai_temp_residue_threshold}개 이상 남아 있습니다. 청소 잡(KAN-27)이 막혔는지, 원본 음성이 파기되지 않고 있는지 확인하세요. 같은 네임스페이스의 TempOldestAge(초)가 1800을 넘었으면 삭제 실패입니다. (KAN-38)"
 
   namespace   = var.ai_metric_namespace
   metric_name = "TempFiles"
@@ -513,7 +516,7 @@ resource "aws_cloudwatch_metric_alarm" "analysis_backlog_high" {
 # (건수 게이지와 누적 카운터를 더하면 어느 쪽이 울렸는지 알 수 없다).
 #
 # 두 사유를 합해서 본다 - 실행 잔류(stuck)든 큐 유실(lost)든 사용자에게는 같은 실패이고, 어느
-# 쪽이었는지는 대시보드가 나눠 그린다. 합을 쓰는 이유는 alb-5xx와 같다: 한쪽만 보면 다른 쪽 장애를
+# 쪽이었는지는 reason 차원별로 지표를 조회해 가른다. 합을 쓰는 이유는 alb-5xx와 같다: 한쪽만 보면 다른 쪽 장애를
 # 놓치고, 경보를 둘로 늘리면 이 티켓의 "경보 최소" 제약을 깬다.
 #
 # 임계치 5는 5분에 5건이다. 정상 운영에서 타임아웃은 0이다(워커가 죽거나 AI가 60초 넘게 붙들려야
@@ -523,7 +526,7 @@ resource "aws_cloudwatch_metric_alarm" "analysis_backlog_high" {
 # 그것은 no-healthy-target이 잡는다.
 resource "aws_cloudwatch_metric_alarm" "analysis_timeouts_high" {
   alarm_name        = "${local.name}-analysis-timeouts-high"
-  alarm_description = "accentury ${var.env}: 분석 타임아웃이 5분 동안 ${var.analysis_timeout_threshold}건을 넘었습니다. 실행 잔류와 큐 유실의 합이며, 그만큼의 사용자가 재녹음 안내를 받았습니다. 대시보드에서 두 사유를 나눠 보세요. (KAN-38)"
+  alarm_description = "accentury ${var.env}: 분석 타임아웃이 5분 동안 ${var.analysis_timeout_threshold}건을 넘었습니다. 실행 잔류와 큐 유실의 합이며, 그만큼의 사용자가 재녹음 안내를 받았습니다. accentury.analysis.timeouts.count를 reason 차원(stuck, lost)으로 나눠 보세요. (KAN-38)"
 
   evaluation_periods  = 1
   comparison_operator = "GreaterThanThreshold"
@@ -643,7 +646,7 @@ resource "aws_cloudwatch_metric_alarm" "translation_quota_exhausted" {
 # 값에 폴링 간격이 들어가므로 혼잡 간격(pollAfterMs 최대 60초, KAN-272)이 길게 걸리면 그만큼 운다 - 그것이 의도다.
 #
 # 백분위 게이지(.percentile.value, phi=0.95)는 태스크마다 따로 올라오므로 Maximum으로 접는다 - "가장 나쁜 태스크의 P95"다
-# (dashboard.tf 머리말). 단위는 ms라 임계는 초 변수에 1000을 곱한다.
+# (docs/wiki/observability.md). 단위는 ms라 임계는 초 변수에 1000을 곱한다.
 #
 # 임계 30초는 초기값이다. 혼잡 시 pollAfterMs 상한(60초)의 절반이고, 운영 1주 뒤 실측 분포로 다시 정한다.
 # 3분 연속을 요구하는 것은 한 세션의 긴 대기(표본이 적은 분의 P95는 그 한 건이다)로는 서지 않게 하기 위해서다.
@@ -652,7 +655,7 @@ resource "aws_cloudwatch_metric_alarm" "translation_quota_exhausted" {
 # no-healthy-target이 잡는다.
 resource "aws_cloudwatch_metric_alarm" "result_wait_high" {
   alarm_name        = "${local.name}-result-wait-high"
-  alarm_description = "accentury ${var.env}: 결과 화면 대기 P95가 ${var.result_wait_evaluation_periods}분 연속 ${var.result_wait_threshold_seconds}초를 넘었습니다. 사용자가 마지막 문항 뒤 결과를 받기까지 그만큼 기다리고 있습니다. analysis-backlog-high와 대시보드의 혼잡 발동, AI 호스트 대수를 확인하세요. (KAN-284)"
+  alarm_description = "accentury ${var.env}: 결과 화면 대기 P95가 ${var.result_wait_evaluation_periods}분 연속 ${var.result_wait_threshold_seconds}초를 넘었습니다. 사용자가 마지막 문항 뒤 결과를 받기까지 그만큼 기다리고 있습니다. analysis-backlog-high 경보 상태와 AI 호스트 대수를 확인하세요. (KAN-284)"
 
   namespace   = var.backend_metric_namespace
   metric_name = "accentury.result.wait.percentile.value"

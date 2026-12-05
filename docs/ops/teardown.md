@@ -28,7 +28,7 @@
   aws acm add-tags-to-certificate --region ap-northeast-2 --certificate-arn <arn> --tags Key=accentury-role,Value=wildcard
   ```
 
-- ECR 이미지 (KAN-120): backend Fargate 태스크(runtime_platform X86_64)와 ai 호스트(c7i.xlarge)가 모두 x86_64이므로 이미지는
+- ECR 이미지 (KAN-120): backend Fargate 태스크(runtime_platform X86_64)와 ai 호스트(c7i.large)가 모두 x86_64이므로 이미지는
   linux/amd64여야 한다. `scripts/push-images.sh`의 기본 PLATFORM이 그 값이다 (KAN-124에서 고정). arm64 이미지를 배포하면
   태스크가 exec format error로 바로 죽고 회로 차단기가 되돌린다 ([deploy.md "이미지 배포 파이프라인과 롤백"](deploy.md#이미지-배포-파이프라인과-롤백-kan-128)).
   ECR 리포지토리 자체는 bootstrap 스택이 소유한다. 실모델 베이스 이미지(`accentury/ai-model`)도 같은 이유로 linux/amd64여야

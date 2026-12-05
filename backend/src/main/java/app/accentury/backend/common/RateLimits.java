@@ -138,7 +138,7 @@ public class RateLimits {
             }
             byScope.put(scope, new FixedWindowRateLimiter(limit, clock));
             // 축마다 미리 등록한다 - 429가 처음 나는 순간에 만들면, 아무도 한도를 넘지 않은
-            // 동안 그 축의 지표가 아예 없어 대시보드가 "0"과 "모름"을 구분하지 못한다.
+            // 동안 그 축의 지표가 아예 없어 읽는 쪽이 "0"과 "모름"을 구분하지 못한다.
             byScopeRejections.put(scope, Counter.builder(ServiceMetrics.RATE_LIMITED)
                     .description("429로 끊긴 요청 수 - 재시도 폭풍과 임계치 적절성의 신호 (KAN-38)")
                     .tag("axis", scope.axis())

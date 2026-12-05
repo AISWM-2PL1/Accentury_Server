@@ -346,7 +346,7 @@ WAF 로그 그룹에서 `/v0/share/kakao/webhook`의 BLOCK을 찾고, 있으면 
 앱의 사투리 번역기(`POST /v0/translations`, 명세서 §3.18)는 backend가 Google Gemini API 무료 등급을 직접 부른다. backend SG는
 HTTPS 443을 이미 전체로 열어 두어(`modules/network`의 `backend_https_ipv4`) 아웃바운드 추가는 없다. 방향은 요청의
 `direction`(`toDialect` 기본 | `toStandard`, KAN-316)이고 방향마다 시스템 프롬프트가 한 벌이다 - 모델, 키, 한도, 기록 버킷은
-두 방향이 같은 것을 쓴다. 기록 객체와 지표 `accentury.translation.requests`에 `direction`이 붙는다.
+두 방향이 같은 것을 쓴다. 기록 객체에 `direction`이 붙는다.
 
 | 자원 | 환경 | 내용 |
 | --- | --- | --- |
@@ -468,7 +468,7 @@ health 판정에서 뺐다 (`management.health.redis.enabled: false`, **넣으�
 | 키 | `<환경>/<region>/<testVersion>/<sessionId>/<itemId>/<analysisJobId>.wav` 와 `.json` (region은 세션 생성 요청의 출신 지역 코드 10개 중 하나 또는 `UNKNOWN`) |
 | 음성 없는 건의 키 | `<환경>/_no-audio/<region>/<testVersion>/<sessionId>/<itemId>/<analysisJobId>.json` 하나 (KAN-274). 음성 트리의 칸이 언제나 WAV와 JSON 한 쌍이도록 접두를 갈랐다. JSON의 `audioStored`가 false이고 동의 버전과 동의 시각 키가 없다 |
 | 단어 정오 기록 | 레벨테스트 단어 답안 1건마다 `<환경>/_no-audio/<region>/<testVersion>/<sessionId>/<itemId>/<answerId>.json` 하나 (KAN-276). 동의와 상관없이 실사용자 세션이고 `gn-2026.10.2`와 그 뒤 버전만. 답안 커밋 뒤 전용 실행기로 비동기 저장(`S3VocabAnswerSampleStore`). `itemType`(VOICE, VOCABULARY)으로 가른다 |
-| 실패 | 삼킨다 - WARN 로그 1줄 + 지표 `accentury.training.samples`(result=failed). 분석 결과, 상태 조회, 답안 응답에 영향 없음. 성공은 result=saved(음성과 메타), result=label_saved(메타만), result=vocab_saved(단어 정오)로 갈린다 |
+| 실패 | 삼킨다 - WARN 로그 1줄("학습 샘플 저장 실패", "라벨 전용 샘플 저장 실패" 등). 분석 결과, 상태 조회, 답안 응답에 영향 없음. 결과별 건수 지표 `accentury.training.samples`는 코드에서 세지만 KAN-371부터 CloudWatch로 나가지 않으므로 확인은 backend 로그로 한다 |
 
 **음성은 Terraform이 지우지 않고, 사람도 함부로 지우지 않는다.** 버킷이 환경 스택 밖(bootstrap)에 있어 환경 destroy나 스위치
 끄기가 버킷을 건드리지 못하고, bootstrap에서도 `prevent_destroy`라 버킷을 지우는 plan은 실패한다. 만료 규칙이 없어 S3가
@@ -476,8 +476,8 @@ health 판정에서 뺐다 (`management.health.redis.enabled: false`, **넣으�
 판단해서 사람이 한다. **만료 규칙을 더하지 않는다.**
 
 **배포 순서.** 이미지 배포와 환경 apply의 앞뒤는 어느 쪽이든 안전하다. 새 이미지는 두 파라미터가 없으면 저장 빈을 만들지
-않고 그대로 뜬다. apply가 먼저이고 접두사를 모르는 옛 이미지가 떠 있는 동안에는 분석마다 AccessDenied WARN과
-`accentury.training.samples{result=failed}`가 남는다. 태스크 역할이 자기 접두에만 쓸 수 있어 막히는 것이고 의도한 동작이니,
+않고 그대로 뜬다. apply가 먼저이고 접두사를 모르는 옛 이미지가 떠 있는 동안에는 분석마다 AccessDenied가 담긴 "학습 샘플 저장 실패" WARN이
+남는다. 태스크 역할이 자기 접두에만 쓸 수 있어 막히는 것이고 의도한 동작이니,
 **역할을 넓혀서 고치지 않는다.** bootstrap이 버킷을 만들기 전에 환경을 먼저 적용하면 저장이 NoSuchBucket으로 실패하므로
 새로 지을 때는 bootstrap이 먼저다.
 

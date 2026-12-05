@@ -18,7 +18,7 @@ AWS 스택 2벌(staging, prod)을 같은 모듈에서 tfvars만 바꿔 짓는다
 | SSM 파라미터, 시크릿 회전, 재구축 뒤 자리 표시 값 주입 | [`docs/ops/secrets-ssm.md`](../docs/ops/secrets-ssm.md) |
 | WAF, 전송 구간 TLS, GuardDuty와 CloudTrail | [`docs/ops/waf-edge.md`](../docs/ops/waf-edge.md) |
 | 경보, 슬랙 알림 | [`docs/ops/alarms.md`](../docs/ops/alarms.md) |
-| 지표와 대시보드 | [`docs/ops/observability.md`](../docs/ops/observability.md) |
+| 관측성 지표 | [`docs/ops/observability.md`](../docs/ops/observability.md) |
 | RDS 운영자 접속, Flyway 이력 복구 | [`docs/ops/rds-flyway.md`](../docs/ops/rds-flyway.md) |
 | 실증 결과와 측정치 | [`docs/wiki/infra-history.md`](../docs/wiki/infra-history.md) |
 | 설계 결정과 그 이유 | [`docs/wiki/infra-decisions.md`](../docs/wiki/infra-decisions.md) |
@@ -40,7 +40,7 @@ infra/
     config/           backend, ai 환경 변수의 정본인 SSM 파라미터와 시크릿 (write-only 시크릿은 state에 값이 없다)
     edge/             internal ALB(대상 그룹 ip), VPC 오리진, CloudFront, web S3 버킷
     waf/              CloudFront 앞단 웹 ACL. us-east-1 프로바이더로 호출한다
-    monitoring/       SNS 이메일과 CloudWatch 경보 16개, 운영 대시보드 1개
+    monitoring/       SNS 이메일과 CloudWatch 경보 16개
     slack-alerts/     슬랙 Chatbot 채널 설정, 스케일링 알림 Lambda(scale_notify), 음성 수집 리포트 Lambda와 Scheduler,
                       GuardDuty 결과 규칙과 전달 실패 경보(prod만)
     deploy/           GitHub Actions가 OIDC로 맡는 환경별 배포 역할
@@ -114,9 +114,9 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
          │   │   │ (ai-sg: ai-alb-sg만 8000)
          │   │   ▼
          │   │  ┌──────────────────────────────────────────────────────┐
-         │   │  │ ai 호스트 EC2 c7i.xlarge x86, ASG min 1 max 3            │
+         │   │  │ ai 호스트 EC2 c7i.large x86, ASG min 1 max 3             │
          │   │  │   PROCESSING >= 10 이면 +1, <= 1 이면 -1               │
-         │   │  │   루트 40GiB, ai 컨테이너 mem_limit 7g                 │
+         │   │  │   루트 40GiB, ai 컨테이너 mem_limit 3g                 │
          │   │  │   iptables DOCKER-USER: 컨테이너 → VPC 밖 egress DROP  │
          │   │  │   IMDSv2 hop limit 1, health 타이머 → CloudWatch       │
          │   │  │   docker compose (docker-compose.ai.yml)               │
@@ -195,7 +195,7 @@ Terraform 입력의 차이는 `diff -r infra/envs/staging infra/envs/prod`가 �
 | AI AMI 파이프라인 | 끔 | 켬(수동 실행, 쓰지 않음) | `ai_ami_pipeline_enabled` - `modules/ai-ami` |
 
 두 환경이 같은 값이라 표에서 뺀 것: backend 태스크 0.5 vCPU / 2 GB와 오토스케일링 1~3(`modules/fargate` 기본값), AI 호스트
-c7i.xlarge와 루트 40GiB(`ai_instance_type`, `ai_root_volume_size`), AI ASG max 3(`ai_max_size`), 음성 저장(`training_bucket_enabled`,
+c7i.large와 루트 40GiB(`ai_instance_type`, `ai_root_volume_size`), AI ASG max 3(`ai_max_size`), 음성 저장(`training_bucket_enabled`,
 접두사는 env 이름), 관리자 토큰과 내부 호출 토큰(환경별 난수, write-only).
 
 staging 설정으로 prod에 닿을 수 없는 이유: VPC가 분리돼 있고(피어링 없음), backend
@@ -220,7 +220,7 @@ staging 설정으로 prod에 닿을 수 없는 이유: VPC가 분리돼 있고(�
 | ai 호스트 컨테이너 기동 (KAN-124, KAN-36, KAN-201) | [`docs/ops/ai-host.md`](../docs/ops/ai-host.md), SSM과 시크릿 부분은 [`docs/ops/secrets-ssm.md`](../docs/ops/secrets-ssm.md) |
 | WAF 웹 ACL (KAN-149), 전송 구간과 엣지 보안 (KAN-245) | [`docs/ops/waf-edge.md`](../docs/ops/waf-edge.md) |
 | 경보와 알림 (KAN-134) | [`docs/ops/alarms.md`](../docs/ops/alarms.md) |
-| 관측성 지표와 대시보드 (KAN-38) | [`docs/ops/observability.md`](../docs/ops/observability.md) |
+| 관측성 지표 (KAN-38) | [`docs/ops/observability.md`](../docs/ops/observability.md) |
 | RDS 운영자 접속과 Flyway 재베이스라인 (KAN-220) | [`docs/ops/rds-flyway.md`](../docs/ops/rds-flyway.md) |
 | 환경별 값 차이 (KAN-129), 구조, 구성도 | 이 파일 |
 | 설계 결정 기록 | [`docs/wiki/infra-decisions.md`](../docs/wiki/infra-decisions.md) |
