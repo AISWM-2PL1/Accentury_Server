@@ -12,7 +12,8 @@ locals {
   ecr_imported_repositories = toset(["accentury/backend", "accentury/ai"])
 
   # 실모델 베이스 이미지(KAN-159, accentury-track1). ai/Dockerfile의 FROM이 가리키고,
-  # CI가 아니라 모델 담당(IAM 사용자 jaeyoung)이 모델 해시 태그로 직접 push한다 (KAN-173).
+  # CI가 아니라 사람이 IAM 사용자 자격으로 모델 해시 태그를 직접 push한다 (KAN-173). 2026-12 계정 이전(KAN-373) 뒤에는
+  # accentury_admin과 seongju(둘 다 AdministratorAccess)가 그 사용자다. 옛 계정의 jaeyoung은 새 계정에 없다.
   ecr_model_repositories = toset(["accentury/ai-model"])
 
   ecr_repositories = setunion(local.ecr_imported_repositories, local.ecr_model_repositories)
@@ -41,19 +42,64 @@ resource "aws_ecr_repository" "this" {
   }
 }
 
-# 오래된 태그 정리 (KAN-120 후속). 롤백은 "이전 SHA로 같은 절차 재실행"이라(KAN-128) 최근
-# 이미지가 남아 있어야 한다. 50개면 Dev 병합 50번 분량이고, prod가 그보다 오래된 태그를
-# 돌리고 있으면 그 태그는 만료돼 재기동 시 pull이 실패한다 - Release 주기가 그만큼 벌어지면
-# 값을 올린다. 태그 없는 이미지는 재푸시 잔여물이라 하루 뒤 지운다.
+# 오래된 이미지 정리 (KAN-120 후속). 롤백은 "이전 SHA로 같은 절차 재실행"이라(KAN-128) prod가 쓰는 이미지와 그 직전
+# 이미지가 남아 있어야 한다. 만료된 태그는 재기동, 확장, 자동 롤백 때 pull이 실패한다. 태그 없는 이미지는 하루 뒤 지운다.
 #
-# accentury/ai-model도 같은 정책을 쓴다 (KAN-173 결정). 이미지 하나가 약 5GB라 50개가
-# 실제로 차면 저장 비용(GB당 월 0.10달러)이 드러나지만, 모델 해시가 바뀔 때만 push하므로
-# 상한에 닿을 일이 없다.
-# 보관 개수 (2026-12 비용 절감, KAN-372). 배포용 backend와 ai는 최근 10개만 남긴다 - 배포마다 이미지가 하나씩
-# 쌓이고 ai 이미지는 수 GB라, 50개를 두면 저장 요금이 월 2만 원대까지 올랐다(옛 계정). 10개면 열흘치 넘는 롤백 범위다.
+# 개수는 태그 수가 아니라 ECR 이미지 항목 수이고, 오래된 push부터 지운다. 2026-12-13 CI 빌드(3593c39)는 인덱스 1개와 태그 없는
+# 하위 매니페스트 2개(이미지, provenance 증명)로 3개를 차지했다. 인덱스가 가리키는 하위 매니페스트는 인덱스가 남아 있는 동안
+# "태그 없음" 규칙으로도 지워지지 않는다. 그래서 모든 이미지를 세는 "최근 N개"는 빌드 N/3번 분량이다.
+#
+# 배포용 backend와 ai의 규칙 (2026-12, KAN-372 비용 절감 뒤 KAN-373 리뷰에서 고침):
+#   - verified-<sha>가 붙은 이미지(러너 검증 통과, prod 반영의 전제)는 최근 20개를 남긴다. 태그가 붙는 것은 인덱스 하나라 이
+#     규칙은 빌드 수를 센다. 이 규칙에 걸리는 이미지는 우선순위가 낮은 규칙이 지우지 못한다.
+#   - Dev 병합마다 빌드하므로(KAN-376) prod가 쓰는 이미지는 그 Release 뒤 Dev 병합 19번까지 남고 20번째에 만료된다. 그 직전
+#     이미지(수동 롤백 대상)는 "직전 Release 간격의 Dev 병합 수 + 그 뒤 Dev 병합 수"가 19를 넘으면 만료된다. 반영 중 자동
+#     롤백은 Release 간격이 19번 이하이면 된다. 2026-09-22 레포 분리 뒤 Release 사이 Dev 병합은 많을 때 15번이었다. 그보다
+#     길어지면 Release를 먼저 하거나 값을 올린다.
+#   - 그 밖의 태그 있는 이미지(검증을 통과하지 못한 빌드)는 모든 이미지를 센 최근 10개 항목 안에 들 때만 남는다. prod로 갈 수
+#     없는 이미지다.
+#   - 같은 리포지토리 안에서 베이스 레이어는 한 번만 저장되므로 빌드마다 늘어나는 저장량은 앱 레이어뿐이다(docs/ops/deploy.md
+#     "이미지 크기와 ECR 상한"). 이미지 크기 그대로 더해도 20개는 월 4달러 남짓이다(ai 약 1.8GB, backend 약 0.2GB).
 # ai-model은 레포로 다시 만들 수 없어 개수로 지우지 않고 태그 없는 이미지만 정리한다.
 locals {
-  ecr_keep_tagged_images = { for name in local.ecr_repositories : name => contains(local.ecr_imported_repositories, name) ? 10 : null }
+  ecr_keep_verified_images = 20
+  ecr_keep_other_images    = 10
+
+  ecr_rule_untagged = {
+    rulePriority = 1
+    description  = "태그 없는 이미지는 1일 후 정리"
+    selection = {
+      tagStatus   = "untagged"
+      countType   = "sinceImagePushed"
+      countUnit   = "days"
+      countNumber = 1
+    }
+    action = { type = "expire" }
+  }
+
+  ecr_rule_verified = {
+    rulePriority = 2
+    description  = "검증된 빌드(verified-) 최근 ${local.ecr_keep_verified_images}개 유지 (prod와 롤백 대상)"
+    selection = {
+      tagStatus     = "tagged"
+      tagPrefixList = ["verified-"]
+      countType     = "imageCountMoreThan"
+      countNumber   = local.ecr_keep_verified_images
+    }
+    action = { type = "expire" }
+  }
+
+  # tagStatus any는 우선순위가 가장 낮아야 한다(ECR 규칙). 위 두 규칙에 걸리는 이미지는 지우지 못하고 세기만 한다.
+  ecr_rule_other = {
+    rulePriority = 3
+    description  = "그 밖의 이미지는 최근 ${local.ecr_keep_other_images}개 항목까지 (검증 실패 빌드 정리)"
+    selection = {
+      tagStatus   = "any"
+      countType   = "imageCountMoreThan"
+      countNumber = local.ecr_keep_other_images
+    }
+    action = { type = "expire" }
+  }
 }
 
 resource "aws_ecr_lifecycle_policy" "this" {
@@ -61,32 +107,11 @@ resource "aws_ecr_lifecycle_policy" "this" {
 
   repository = each.value.name
 
-  policy = jsonencode({
-    rules = concat([
-      {
-        rulePriority = 1
-        description  = "태그 없는 이미지는 1일 후 정리"
-        selection = {
-          tagStatus   = "untagged"
-          countType   = "sinceImagePushed"
-          countUnit   = "days"
-          countNumber = 1
-        }
-        action = { type = "expire" }
-      },
-      ], local.ecr_keep_tagged_images[each.key] == null ? [] : [
-      {
-        rulePriority = 2
-        description  = "최근 ${local.ecr_keep_tagged_images[each.key]}개만 유지 (롤백 범위)"
-        selection = {
-          tagStatus   = "any"
-          countType   = "imageCountMoreThan"
-          countNumber = local.ecr_keep_tagged_images[each.key]
-        }
-        action = { type = "expire" }
-      },
-    ])
-  })
+  # 배포용 둘은 세 규칙, ai-model은 태그 없는 이미지 규칙 하나다. 규칙마다 selection 모양이 달라 목록끼리는 조건식으로 고를 수
+  # 없으므로(Terraform 타입 규칙) JSON 문자열 둘 중에서 고른다.
+  policy = contains(local.ecr_imported_repositories, each.key) ? jsonencode({
+    rules = [local.ecr_rule_untagged, local.ecr_rule_verified, local.ecr_rule_other]
+  }) : jsonencode({ rules = [local.ecr_rule_untagged] })
 }
 
 output "ecr_repository_urls" {

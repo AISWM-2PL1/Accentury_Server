@@ -313,7 +313,7 @@ jobs:
             tag="$INPUT_TAG"; how="수동 입력"
           else
             # merge commit이면 2번째 부모(Dev 끝)부터, 아니면 HEAD부터 거슬러 올라간다. Dev는 rebase만
-            # 허용돼 선형이다. 상한 2000은 ECR 보존 50개보다 훨씬 넉넉한 안전장치일 뿐이다.
+            # 허용돼 선형이다. 상한 2000은 ECR 보존(검증된 빌드 최근 20개, infra/bootstrap/ecr.tf)보다 훨씬 넉넉한 안전장치일 뿐이다.
             if [ "$(git rev-list --parents -n1 HEAD | wc -w)" -ge 3 ]; then base=HEAD^2; else base=HEAD; fi
             for full in $(git rev-list -n 2000 "$base"); do
               short=$(git rev-parse --short=7 "$full")

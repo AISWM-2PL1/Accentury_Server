@@ -10,7 +10,7 @@
 # OpenVINO 패키지는 transformers 5.5가 필요해 모델 파이썬(transformers 4.57)에 섞지 않고 /opt/venv-ov에 둔다.
 # 기존 Whisper 가중치와 기본 파이썬 torch는 지운다. 지운 파일 시스템을 한 층으로 다시 담아야 이미지가 실제로
 # 줄어서, 베이스의 ENV, WORKDIR, ENTRYPOINT, CMD를 아래에 다시 적는다.
-ARG MODEL_REGISTRY=668774618333.dkr.ecr.ap-northeast-2.amazonaws.com
+ARG MODEL_REGISTRY=325771561913.dkr.ecr.ap-northeast-2.amazonaws.com
 ARG BASE_TAG=f77011c
 ARG IR_TAG=whisper-small-qat-20261107-v1
 FROM ${MODEL_REGISTRY}/accentury/ai-model:${IR_TAG} AS qat

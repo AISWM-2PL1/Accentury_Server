@@ -67,7 +67,7 @@ variable "ai_ami_id" {
 
 variable "ai_ami_pipeline_enabled" {
   type        = bool
-  description = "AI 호스트 AMI 사전 적재 파이프라인(EC2 Image Builder, modules/ai-ami)을 이 환경이 가질지 (KAN-285). 구운 AMI는 두 환경이 함께 쓰므로 prod만 true다. 빌드는 수동이고 이 환경의 SSM IMAGE_TAG를 담는다."
+  description = "AI 호스트 AMI 사전 적재 파이프라인(EC2 Image Builder, modules/ai-ami)을 이 환경이 가질지 (KAN-285). 구운 AMI는 두 환경이 함께 쓰므로 켤 때는 prod에서만 켠다. 지금은 쓰지 않아 꺼 두었다(terraform.tfvars, 2026-12 KAN-372 비용 점검). 빌드는 수동이고 이 환경의 SSM IMAGE_TAG를 담는다."
   default     = false
 }
 
@@ -263,7 +263,7 @@ variable "slack_channel_configs_enabled" {
 
 variable "slack_infra_alerts_peer_envs" {
   type        = list(string)
-  description = "#infra-alerts 채널 설정에 토픽을 함께 붙일 다른 환경. slack_channel_configs_enabled인 환경(prod)에서 [\"staging\"]이다."
+  description = "#infra-alerts 채널 설정에 토픽을 함께 붙일 다른 환경. staging이 있으면 slack_channel_configs_enabled인 환경(prod)에서 [\"staging\"]이다. 새 계정(2026-12, KAN-373)에는 staging이 없어 []다."
   default     = []
 }
 
