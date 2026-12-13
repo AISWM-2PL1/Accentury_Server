@@ -100,14 +100,21 @@ resource "random_password" "redis_auth_token" {
   special = false
 }
 
-# 메모리가 차도 키를 내쫓지 않는다 (Codex 리뷰 P1). 기본 파라미터 그룹(default.redis7)은 volatile-lru라 TTL이 있는
+# 메모리가 차도 키를 내쫓지 않는다 (Codex 리뷰 P1). 기본 파라미터 그룹은 volatile-lru라 TTL이 있는
 # 키를 내쫓는데, 여기 키는 전부 TTL이 있다 - 패밀리 집합(rtfam)만 먼저 내쫓기면 로그아웃과 재사용 감지가 토큰을 못
 # 찾아 폐기된 줄 알았던 Refresh가 살아남는다. noeviction이면 가득 찼을 때 쓰기가 오류로 떨어지고, backend는 그것을
 # 503(AUTH_STORE_UNAVAILABLE)으로 돌려준다 - 로그인이 막히는 쪽이 폐기가 새는 쪽보다 안전하다. backend의 Lua 스크립트도
 # 패밀리 집합이 없으면 그 토큰을 무효로 본다 (RefreshTokens, 이중 방어).
+# 엔진은 Valkey 7.2다 (2026-12 계정 이전 때 Redis OSS 7.1에서 바꿈, KAN-372). Redis와 명령, 프로토콜, AUTH, TLS가
+# 같아 backend 코드는 그대로이고, 서울 노드 단가가 20% 낮다(cache.t4g.micro 시간당 0.024 -> 0.0192달러).
+# 패밀리를 바꾸면 그룹이 교체되므로, 쓰는 중인 그룹을 지우기 전에 새 그룹을 먼저 만든다.
 resource "aws_elasticache_parameter_group" "redis" {
-  name   = "${local.name}-redis7"
-  family = "redis7"
+  name   = "${local.name}-valkey7"
+  family = "valkey7"
+
+  lifecycle {
+    create_before_destroy = true
+  }
 
   parameter {
     name  = "maxmemory-policy"
@@ -119,8 +126,8 @@ resource "aws_elasticache_replication_group" "redis" {
   replication_group_id = "${local.name}-redis"
   description          = "Accentury ${var.env} refresh token store (KAN-223)"
 
-  engine               = "redis"
-  engine_version       = "7.1"
+  engine               = "valkey"
+  engine_version       = "7.2"
   parameter_group_name = aws_elasticache_parameter_group.redis.name
   node_type            = var.redis_node_type
   num_cache_clusters   = 1

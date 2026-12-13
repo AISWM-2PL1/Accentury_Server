@@ -177,7 +177,8 @@ Whisper, `gate`는 `align_transcript`, `align`은 MFA, `f0`는 `extract_utteranc
 
 - 요청 종료 로그 한 줄 - `분석 종료 ... status=... quality=<품질 코드> ... warm=cold stages=lockWait:3,model:22901,transcribe:...,align:...,total:22904`
 - `GET /internal/v0/metrics/stages` - 호스트 타이머가 1분마다 훑어 CloudWatch
-  `accentury/ai` `StageDuration`으로 올립니다 (차원 `env`, `stage`, `warm`).
+  `accentury/ai` `StageDuration`으로 올립니다 (차원 `env`, `stage`, `warm`). 2026-12부터 기본은 꺼져 있고,
+  호스트에 `/etc/accentury/stage-metrics.on` 파일이 있을 때만 올립니다. 평소에는 위 로그 줄의 `stages=`를 봅니다.
   **읽으면 비워집니다** - 소비자가 그 타이머 하나라는 전제이고, 그 회차의 발행이 실패하면 그
   1분의 표본은 사라집니다. 표본을 접지 않고 낱개로 올리는 이유는 CloudWatch가 그래야 p50과
   p95를 계산하기 때문입니다.
@@ -373,7 +374,7 @@ cd ai
 
 # 1. 모델 태그를 바꿨을 때만 - 전달본의 패키지 목록을 다시 받습니다 (ECR 로그인 필요, docs/ops/deploy.md "모델 교체 (KAN-22)")
 docker run --rm --platform linux/amd64 --entrypoint pip \
-  325771561913.dkr.ecr.ap-northeast-2.amazonaws.com/accentury/ai-model:<MODEL_TAG> freeze \
+  668774618333.dkr.ecr.ap-northeast-2.amazonaws.com/accentury/ai-model:<MODEL_TAG> freeze \
   | grep -v ' @ ' > model-base.constraints     # 머리말 주석은 다시 붙입니다
 
 # 2. 잠금 파일을 만듭니다. --upgrade를 빼면 지금 잠긴 버전을 되도록 유지하고, 넣으면 범위 안의 최신으로 올립니다

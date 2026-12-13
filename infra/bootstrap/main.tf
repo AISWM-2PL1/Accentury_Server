@@ -19,6 +19,8 @@ terraform {
 
 provider "aws" {
   region = "ap-northeast-2"
+  # 2026-12 계정 이전(KAN-373) 뒤의 계정. 다른 자격 증명으로 실수로 plan, apply하면 바로 실패한다.
+  allowed_account_ids = ["668774618333"]
 
   default_tags {
     tags = {

@@ -355,8 +355,7 @@ module "slack_alerts" {
 locals {
   translation_record_bucket_name = "accentury-translator-prompt-${data.aws_caller_identity.current.account_id}"
   translation_record_reader_principal_arns = coalesce(var.translation_record_reader_principal_arns, [
-    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/accentury-cli",
-    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/jaeyoung",
+    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/accentury_admin",
     "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/seongju",
   ])
 }

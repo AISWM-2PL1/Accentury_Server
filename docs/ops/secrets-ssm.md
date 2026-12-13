@@ -352,7 +352,7 @@ HTTPS 443을 이미 전체로 열어 두어(`modules/network`의 `backend_https_
 | --- | --- | --- |
 | SSM `ACCENTURY_TRANSLATION_APIKEY` | 둘 다 | SecureString 자리 표시 값(write-only). 값은 apply 뒤에 사람이 넣는다 |
 | SSM `ACCENTURY_TRANSLATION_MODEL` | 둘 다 | tfvars `translation_model`(기본 `gemini-3.5-flash-lite`). 품질이 모자라면 이 값만 바꾼다 |
-| 버킷 `accentury-translator-prompt-<계정 ID>`와 SSM `ACCENTURY_TRANSLATION_RECORDBUCKET`, 태스크 역할 `translations/` PutObject | prod만 | tfvars `translation_records_enabled = true`. 버전 관리 켬, 만료 없음, `prevent_destroy`, 객체 읽기는 IAM 사용자 accentury-cli, jaeyoung, seongju만 |
+| 버킷 `accentury-translator-prompt-<계정 ID>`와 SSM `ACCENTURY_TRANSLATION_RECORDBUCKET`, 태스크 역할 `translations/` PutObject | prod만 | tfvars `translation_records_enabled = true`. 버전 관리 켬, 만료 없음, `prevent_destroy`, 객체 읽기는 IAM 사용자 accentury_admin, seongju만 |
 | 경보 `accentury-<env>-translation-quota-exhausted` | 둘 다 | `accentury.translation.llm.calls{outcome=rate_limited}`가 5분에 임계(기본 0)를 넘으면 운다 (무료 한도 소진 429) |
 
 **한도.** Gemini 무료 등급 한도는 RPM 15, RPD 500이고 프로젝트 전체 몫이다 (2026-10-15 AI Studio 확인). 한 계정이 다 쓰지
@@ -385,7 +385,7 @@ ID와 계정의 대응표는 DB `translation_subject`이고 탈퇴가 그 행을
 
 | 무엇 | 어디 | 값의 출처 |
 | --- | --- | --- |
-| Refresh 토큰 저장소 ElastiCache Redis 7.1 (`cache.t4g.micro` 1노드, TLS, 저장 암호화, AUTH 토큰) | `modules/data`, SG는 `modules/network`의 redis-sg(backend-sg의 6379만) | Terraform |
+| Refresh 토큰 저장소 ElastiCache Valkey 7.2 (`cache.t4g.micro` 1노드, TLS, 저장 암호화, AUTH 토큰) | `modules/data`, SG는 `modules/network`의 redis-sg(backend-sg의 6379만) | Terraform |
 | `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PASSWORD`(SecureString), `ACCENTURY_AUTH_JWTSECRET`(SecureString) | `modules/config` | Terraform (data 모듈 출력, 난수) |
 | `ACCENTURY_AUTH_GOOGLECLIENTID`, `ACCENTURY_AUTH_APPLEBUNDLEID`, `ACCENTURY_AUTH_KAKAOAPPID`, `ACCENTURY_AUTH_NAVERCLIENTID`(String) | `modules/config` | tfvars (IdP 콘솔, KAN-224, KAN-243) |
 | `ACCENTURY_AUTH_NAVERCLIENTSECRET`(SecureString, write-only) | `modules/config` | apply 뒤 `put-parameter` (KAN-243) |
@@ -460,7 +460,7 @@ health 판정에서 뺐다 (`management.health.redis.enabled: false`, **넣으�
 | 버킷 | `accentury-voice-<계정 ID>` 하나. **bootstrap 스택이 만든다** (`bootstrap/voice.tf`). envs는 같은 규칙으로 이름만 조립한다 |
 | 환경 구분 | 키 접두사 `staging/`, `prod/`. tfvars `training_bucket_enabled = true`인 환경만 쓴다 (두 환경 모두 true) |
 | 보호 | 퍼블릭 액세스 전면 차단, SSE-S3 기본 암호화, 버전 관리 켬, 수명주기(만료) 규칙 없음, `force_destroy` 없음, `prevent_destroy` |
-| 버킷 정책 | TLS가 아닌 요청 전부 거부. 객체 본문 읽기(`s3:GetObject`, `s3:GetObjectVersion`)는 `voice_reader_principal_arns`의 주체만 - 기본값은 학습 담당 IAM 사용자 `jaeyoung`, 학습용 EC2 역할 `accentury-track2-ec2-role`, 운영 담당 IAM 사용자 `accentury-cli`. 목록 밖이면 관리자 자격 증명도 본문은 못 읽는다. List, Put, Delete는 정책이 거부하지 않는다 (List를 거부하면 Terraform refresh가 잠긴다) |
+| 버킷 정책 | TLS가 아닌 요청 전부 거부. 객체 본문 읽기(`s3:GetObject`, `s3:GetObjectVersion`)는 `voice_reader_principal_arns`의 주체만 - 기본값은 운영 담당 IAM 사용자 `accentury_admin` 하나. 목록 밖이면 관리자 자격 증명도 본문은 못 읽는다. List, Put, Delete는 정책이 거부하지 않는다 (List를 거부하면 Terraform refresh가 잠긴다) |
 | 쓰기 권한 | backend 태스크 역할에 `arn:aws:s3:::accentury-voice-<계정 ID>/<환경>/*`로 한정한 `s3:PutObject`만 (fargate 모듈 `training_bucket_arn`, `training_key_prefix`). staging 태스크는 `prod/` 아래에 쓰지 못한다. Get, List, Delete 없음 |
 | 스위치 | SSM `ACCENTURY_TRAINING_BUCKET` -> `accentury.training.bucket`, `ACCENTURY_TRAINING_KEYPREFIX` -> `accentury.training.key-prefix`. 버킷 값이 없으면 backend는 S3 클라이언트도 저장 빈도 만들지 않는다 (`TrainingConfig`) |
 | 저장 대상 | 음성까지 남기는 것은 음성 저장에 동의한 세션만. 동의하지 않은 실사용자 세션은 음성 없이 메타 JSON만 남긴다 (익명과 계정 세션 모두, 계정 id와 대응표는 쓰지 않는다). 합성 트래픽 세션(관리자 토큰으로 만드는 배포 스모크)은 아무것도 남기지 않는다. 판정은 backend가 한다 |
