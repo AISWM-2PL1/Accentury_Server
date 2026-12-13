@@ -16,15 +16,13 @@
 
 variable "voice_reader_principal_arns" {
   type        = list(string)
-  description = "음성 버킷의 객체 본문(GetObject, GetObjectVersion)을 읽을 수 있는 IAM 주체 ARN 목록 (KAN-269). 이 목록 밖의 주체는 관리자 자격 증명이어도 버킷 정책이 거부한다. null이면 학습 담당 IAM 사용자 jaeyoung, 학습용 EC2 역할 accentury-track2-ec2-role, 운영 담당 IAM 사용자 accentury-cli다. 역할을 맡은 세션의 aws:PrincipalArn은 역할 ARN이라 역할은 역할 ARN으로 적는다."
+  description = "음성 버킷의 객체 본문(GetObject, GetObjectVersion)을 읽을 수 있는 IAM 주체 ARN 목록 (KAN-269). 이 목록 밖의 주체는 관리자 자격 증명이어도 버킷 정책이 거부한다. null이면 운영 담당 IAM 사용자 accentury_admin 하나다(2026-12 계정 이전, KAN-373. 학습 담당 IAM 사용자 jaeyoung은 새 계정에 만들지 않았다). 역할을 맡은 세션의 aws:PrincipalArn은 역할 ARN이라 역할은 역할 ARN으로 적는다."
   default     = null
 }
 
 locals {
   voice_reader_principal_arns = coalesce(var.voice_reader_principal_arns, [
-    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/jaeyoung",
-    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/accentury-track2-ec2-role",
-    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/accentury-cli",
+    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/accentury_admin",
   ])
 }
 

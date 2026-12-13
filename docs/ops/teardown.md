@@ -16,7 +16,7 @@
 
 - Terraform >= 1.11. S3 네이티브 잠금 `use_lockfile`은 1.10부터, write-only 인자 `value_wo`는 1.11부터다. envs는
   `required_version = ">= 1.11.0"`, bootstrap은 `">= 1.10.0"`이다. DynamoDB 잠금 테이블은 필요 없다.
-- AWS CLI 프로파일(accentury-cli, ap-northeast-2). Terraform 실행용이다. 배포 파이프라인은 이 프로파일이 아니라 GitHub
+- AWS CLI 프로파일(관리자 IAM 사용자 accentury_admin의 키, ap-northeast-2). Terraform 실행용이다. 배포 파이프라인은 이 프로파일이 아니라 GitHub
   OIDC 역할을 쓴다 (KAN-127, [github.md](github.md)).
 - 선행 완료 상태: Route 53 호스팅 영역과 ACM 인증서 2장 (KAN-119). us-east-1 인증서는 CloudFront 뷰어 구간, 서울 인증서는
   ALB 오리진 구간(KAN-125)에 쓴다. 셋 다 Terraform이 소유하지 않고 data 소스로 조회만 한다. destroy에도 지워지지 않는다.

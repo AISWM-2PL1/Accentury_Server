@@ -33,7 +33,7 @@ infra/
                       음성 전용 버킷 accentury-voice-<계정>(voice.tf), CloudTrail과 GuardDuty(audit.tf)
   modules/
     network/          VPC, 서브넷, 보안 그룹 6종(alb, backend, rds, redis, ai_alb, ai), 내부 호출용 프라이빗 DNS 영역
-    data/             RDS PostgreSQL 16, ElastiCache Redis 7.1 복제 그룹 - Refresh 토큰과 번역 일일 한도
+    data/             RDS PostgreSQL 16, ElastiCache Valkey 7.2 복제 그룹 - Refresh 토큰과 번역 일일 한도
     fargate/          backend ECS Fargate 서비스 - 클러스터, 태스크 정의, 서비스, 실행 역할과 태스크 역할, 로그 그룹, 목표 추적 오토스케일링 min 1 max 3
     ai-host/          ai 전용 EC2 - ASG(min 1 max 3), 내부 ALB, 부팅 자산 S3 버킷, 운영 compose, 기동 스크립트, systemd 유닛, egress 가드와 health 타이머
     ai-ami/           ai 호스트 사전 적재 AMI용 EC2 Image Builder 파이프라인. 만들었지만 쓰지 않는다 (prod만 켬)
@@ -127,7 +127,7 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
          │   │ 6379 TLS (redis-sg: backend-sg만)
          │   ▼
          │  ┌──────────────────────────────────────────────────────┐
-  사설   │  │ ElastiCache Redis 7.1 cache.t4g.micro, 노드 1개          │
+  사설   │  │ ElastiCache Valkey 7.2 cache.t4g.micro, 노드 1개          │
   서브넷 │  │   Refresh 토큰, 번역 일일 한도                         │
          │  └──────────────────────────────────────────────────────┘
          │ 5432 (rds-sg: backend-sg만)

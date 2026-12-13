@@ -3,10 +3,9 @@
 # 환경 스택(envs/*)이 아니라 여기 있는 이유: staging과 prod가 같은 리포지토리의 같은 SHA
 # 태그를 승격 모델로 나눠 쓴다 (KAN-128). 환경별 state에 넣으면 소유자가 둘이 된다.
 #
-# accentury/backend와 accentury/ai는 KAN-120이 콘솔에서 IMMUTABLE로 만든 것을 아래 import
-# 블록이 첫 plan/apply에서 state로 흡수했다. 흡수된 뒤에는 블록이 무시되므로(멱등) 지우지
-# 않아도 된다. accentury/ai-model은 KAN-173에서 코드로 처음 만들므로 import 대상이 아니다.
-# 존재하지 않는 리포지토리를 import 대상에 넣으면 plan이 실패하므로 두 집합을 나눠 둔다.
+# accentury/backend와 accentury/ai는 옛 계정에서 KAN-120이 콘솔로 먼저 만들고 import 블록으로
+# state에 흡수했다. 2026-12 계정 이전(KAN-373) 뒤에는 세 리포지토리 모두 이 코드가 처음 만들므로
+# import 블록을 지웠다. 없는 리포지토리를 import 대상에 두면 새 계정 첫 plan이 실패하기 때문이다.
 
 locals {
   # KAN-120이 콘솔에서 먼저 만든 배포용 리포지토리. CI(scripts/push-images.sh)만 push한다.
@@ -17,12 +16,6 @@ locals {
   ecr_model_repositories = toset(["accentury/ai-model"])
 
   ecr_repositories = setunion(local.ecr_imported_repositories, local.ecr_model_repositories)
-}
-
-import {
-  for_each = local.ecr_imported_repositories
-  to       = aws_ecr_repository.this[each.key]
-  id       = each.key
 }
 
 resource "aws_ecr_repository" "this" {
@@ -56,13 +49,20 @@ resource "aws_ecr_repository" "this" {
 # accentury/ai-model도 같은 정책을 쓴다 (KAN-173 결정). 이미지 하나가 약 5GB라 50개가
 # 실제로 차면 저장 비용(GB당 월 0.10달러)이 드러나지만, 모델 해시가 바뀔 때만 push하므로
 # 상한에 닿을 일이 없다.
+# 보관 개수 (2026-12 비용 절감, KAN-372). 배포용 backend와 ai는 최근 10개만 남긴다 - 배포마다 이미지가 하나씩
+# 쌓이고 ai 이미지는 수 GB라, 50개를 두면 저장 요금이 월 2만 원대까지 올랐다(옛 계정). 10개면 열흘치 넘는 롤백 범위다.
+# ai-model은 레포로 다시 만들 수 없어 개수로 지우지 않고 태그 없는 이미지만 정리한다.
+locals {
+  ecr_keep_tagged_images = { for name in local.ecr_repositories : name => contains(local.ecr_imported_repositories, name) ? 10 : null }
+}
+
 resource "aws_ecr_lifecycle_policy" "this" {
   for_each = aws_ecr_repository.this
 
   repository = each.value.name
 
   policy = jsonencode({
-    rules = [
+    rules = concat([
       {
         rulePriority = 1
         description  = "태그 없는 이미지는 1일 후 정리"
@@ -74,17 +74,18 @@ resource "aws_ecr_lifecycle_policy" "this" {
         }
         action = { type = "expire" }
       },
+      ], local.ecr_keep_tagged_images[each.key] == null ? [] : [
       {
         rulePriority = 2
-        description  = "최근 50개만 유지 (롤백 범위)"
+        description  = "최근 ${local.ecr_keep_tagged_images[each.key]}개만 유지 (롤백 범위)"
         selection = {
           tagStatus   = "any"
           countType   = "imageCountMoreThan"
-          countNumber = 50
+          countNumber = local.ecr_keep_tagged_images[each.key]
         }
         action = { type = "expire" }
       },
-    ]
+    ])
   })
 }
 

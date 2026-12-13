@@ -9,12 +9,10 @@
 locals {
   audit_trail_name = "accentury-account-audit"
 
-  # 음성은 두 환경이 함께 쓰는 음성 전용 버킷 하나에 모인다 (KAN-269, voice.tf). 옛 staging 학습 버킷
-  # (accentury-staging-training)은 Terraform 관리에서 빠졌지만 음성이 남아 있어, 사람이 그 버킷을 정리할 때까지
-  # 객체 읽기를 계속 기록한다 (KAN-269 리뷰 P2). 정리된 뒤에 이 줄을 지운다. prod에는 옛 버킷이 없었다.
+  # 음성은 음성 전용 버킷 하나에 모인다 (KAN-269, voice.tf). 옛 staging 학습 버킷은 옛 계정에만 있어
+  # 2026-12 계정 이전(KAN-373) 때 대상에서 뺐다.
   audit_data_event_bucket_arns = [
     aws_s3_bucket.voice.arn,
-    "arn:aws:s3:::accentury-staging-training-${data.aws_caller_identity.current.account_id}",
     aws_s3_bucket.tfstate.arn,
   ]
 
@@ -221,10 +219,13 @@ resource "aws_guardduty_detector_feature" "managed" {
 # plan이 매번 지우려 하므로 이 기능에서만 additional_configuration을 무시한다 (2026-11-12 KAN-310 apply 뒤 확인). 다른
 # 기능의 하위 설정 변화는 그대로 plan에 나온다. 무시하는 동안 콘솔에서 RDS_DATA_RISK를 켜도 plan에 나오지 않으므로, 켜고
 # 끄는 것은 콘솔에서 한다. provider가 이 이름을 받게 되면 additional_configuration 블록으로 끔을 고정하고 무시를 뺀다.
+# RDS 로그인 감시는 끈다 (2026-12 비용 절감, KAN-372). 옛 계정 최근 30일 GuardDuty 예상 요금 5.3달러 중 2.7달러로
+# 가장 컸다. RDS는 퍼블릭 접근이 없고 rds-sg가 backend-sg(와 운영자가 잠시 여는 ai-sg)에서 오는 5432만 받아,
+# 이 감시가 잡을 무차별 로그인 시도가 들어올 길이 좁다. 리소스를 지우면 상태가 그대로 남으므로 DISABLED로 둔다.
 resource "aws_guardduty_detector_feature" "rds_login_events" {
   detector_id = aws_guardduty_detector.this.id
   name        = "RDS_LOGIN_EVENTS"
-  status      = "ENABLED"
+  status      = "DISABLED"
 
   lifecycle {
     ignore_changes = [additional_configuration]

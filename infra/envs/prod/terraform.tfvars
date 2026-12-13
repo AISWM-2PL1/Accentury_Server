@@ -25,7 +25,9 @@ ai_instance_type = "c7i.large"
 # 2분 50초~5분 34초로 불규칙하고 평균은 맨 AMI(3분 22초)보다 느렸다 (2026-10-14 실측, docs/wiki/infra-history.md의 KAN-285 항목).
 ai_ami_id = "ami-0870825cefcaafcc8"
 # AMI 사전 적재 파이프라인 (KAN-285). prod가 갖는다 - 구운 AMI는 두 환경 공용이고 빌드 인스턴스를 띄울 서브넷이 환경 스택에만 있다.
-ai_ami_pipeline_enabled = true
+# 2026-12 새 계정 이전 때 끈다 (KAN-372 비용 점검). 구운 AMI를 쓰지 않고(위 ai_ami_id 주석), 수동으로 돌리면 AMI와 스냅샷이
+# 보존 규칙 없이 쌓인다. 다시 실험할 때만 true로 켠다.
+ai_ami_pipeline_enabled = false
 # 루트 볼륨 40GiB (B단계). 실모델 ai 이미지는 7.02GB(2026-09-10 staging 실측, 모델 베이스 4.12GB 위)이고 reload 중
 # 옛 SHA와 새 SHA가 공존하는 데다 pull이 압축 레이어를 임시로 한 벌 더 풀어 순간 최대치가 약 2.5(OS와 docker) +
 # 7 x 2 + 4 = 21GB다. 20GB에서는 pull이 디스크 부족으로 실패할 수 있어(실측 여유 11.8GB) 두 배로 올린다.
@@ -46,10 +48,10 @@ translation_records_enabled = true
 # 응시 현황 2시간 리포트 (KAN-273, 2026-10-13 결정). 음성 버킷을 세어 슬랙 #daily-user로 보낸다. prod만 true다.
 voice_report_enabled = true
 
-# 슬랙 Chatbot 채널 설정의 소유 (KAN-273). 채널 하나에 계정당 설정이 하나뿐이라 prod가 두 채널 설정을 모두 갖고,
-# #infra-alerts 설정에 staging 토픽(accentury-staging-slack-infra-alerts)도 붙인다. staging을 다시 지으면 prod에서 채널 설정을 -replace로 다시 만든다 (docs/ops/alarms.md "staging을 다시 지은 뒤").
+# 슬랙 Chatbot 채널 설정의 소유 (KAN-273). 채널 하나에 계정당 설정이 하나뿐이라 prod가 두 채널 설정을 모두 갖는다.
+# 2026-12 계정 이전(KAN-373) 뒤 새 계정에는 staging이 없어 #infra-alerts에 붙이는 다른 환경 토픽이 없다. staging을 다시 지으면 prod에서 채널 설정을 -replace로 다시 만든다 (docs/ops/alarms.md "staging을 다시 지은 뒤").
 slack_channel_configs_enabled = true
-slack_infra_alerts_peer_envs  = ["staging"]
+slack_infra_alerts_peer_envs  = []
 
 # GuardDuty 결과 알림 (KAN-310). 심각도 4 이상을 #infra-alerts로 보내는 규칙과 전달 실패 경보를 이 환경만 만든다.
 slack_guardduty_findings_enabled = true

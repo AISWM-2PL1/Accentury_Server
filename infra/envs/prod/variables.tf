@@ -212,7 +212,7 @@ variable "translation_records_enabled" {
 
 variable "translation_record_reader_principal_arns" {
   type        = list(string)
-  description = "번역 기록 버킷의 객체를 읽을 수 있는 IAM 주체 ARN 목록 (KAN-266, 2026-10-08 결정 - 팀 전원). null이면 IAM 사용자 accentury-cli, jaeyoung, seongju(2026-10-08 IAM의 사용자 전부)다. 이 목록 밖의 주체는 관리자 자격 증명이어도 버킷 정책이 객체 읽기를 거부한다. 팀원이 늘면 이 목록만 고친다."
+  description = "번역 기록 버킷의 객체를 읽을 수 있는 IAM 주체 ARN 목록 (KAN-266, 2026-10-08 결정 - 팀 전원). null이면 IAM 사용자 accentury_admin과 seongju다(2026-12 계정 이전 때 관리자 사용자 이름이 바뀌고 jaeyoung은 새 계정에 만들지 않았다). 이 목록 밖의 주체는 관리자 자격 증명이어도 버킷 정책이 객체 읽기를 거부한다. 팀원이 늘면 이 목록만 고친다."
   default     = null
 }
 

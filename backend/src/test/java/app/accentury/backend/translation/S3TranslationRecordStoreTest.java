@@ -45,7 +45,7 @@ class S3TranslationRecordStoreTest {
     private final SimpleMeterRegistry metrics = new SimpleMeterRegistry();
 
     private S3TranslationRecordStore store(java.util.concurrent.Executor executor) {
-        return new S3TranslationRecordStore(s3, "accentury-translator-prompt-325771561913", subjects, objectMapper,
+        return new S3TranslationRecordStore(s3, "accentury-translator-prompt-668774618333", subjects, objectMapper,
                 Clock.fixed(REQUESTED_AT, ZoneOffset.UTC), executor, metrics);
     }
 
@@ -72,7 +72,7 @@ class S3TranslationRecordStoreTest {
         ArgumentCaptor<PutObjectRequest> request = ArgumentCaptor.forClass(PutObjectRequest.class);
         ArgumentCaptor<RequestBody> body = ArgumentCaptor.forClass(RequestBody.class);
         verify(s3).putObject(request.capture(), body.capture());
-        assertEquals("accentury-translator-prompt-325771561913", request.getValue().bucket());
+        assertEquals("accentury-translator-prompt-668774618333", request.getValue().bucket());
         assertEquals("translations/2026/10/09/" + REQUEST_ID + ".json", request.getValue().key());
 
         String json;

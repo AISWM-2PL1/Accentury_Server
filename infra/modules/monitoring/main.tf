@@ -442,16 +442,17 @@ resource "aws_cloudwatch_metric_alarm" "ai_memory_high" {
 # 닿지 않으면서 "안 지워지고 쌓인다"는 신호에는 걸린다. 롤링 배포 중 태스크가 6개로 겹친 순간의 이론상 최대는
 # 18이다. 그 9라는 상한이 바뀌면(워커 수, 오토스케일링 상한) 여기도 함께 본다.
 #
-# 정확한 고장 신호는 잔존 시간(TempOldestAge)이다 - 보존 기간 30분을 넘긴 파일은 삭제가 실패한
+# 정확한 고장 신호는 잔존 시간(tempOldestAge)이다 - 보존 기간 30분을 넘긴 파일은 삭제가 실패한
 # 것뿐이다. 다만 티켓 AC가 "잔존 파일 수 임계치"라 경보는 건수로 걸고, 잔존 시간은 경보가 울렸을 때
-# 지표를 직접 조회해 원인을 가른다 (건수만 오르면 부하, 시간까지 오르면 청소 잡 고장).
+# 호스트 health 타이머 로그로 원인을 가른다 (건수만 오르면 부하, 시간까지 오르면 청소 잡 고장). 잔존 시간은
+# 2026-12부터 지표로 올리지 않는다 (KAN-372 비용 절감, ai-health-metric.sh).
 #
 # treat_missing_data = "notBreaching": 호스트 타이머가 값을 못 읽으면 이 지표를 아예 올리지 않는다
 # (스크립트가 0으로 덮지 않는다 - 0은 "깨끗하다"라서 조회가 막힌 순간에 경보가 조용해진다).
 # 그 결측은 잔존이 쌓인 것과 다르고, 타이머나 호스트 자체가 죽은 것은 ai-unhealthy가 잡는다.
 resource "aws_cloudwatch_metric_alarm" "ai_temp_residue" {
   alarm_name        = "${local.name}-ai-temp-residue"
-  alarm_description = "accentury ${var.env}: AI 호스트의 임시 디렉터리에 파일이 ${var.ai_temp_residue_threshold}개 이상 남아 있습니다. 청소 잡(KAN-27)이 막혔는지, 원본 음성이 파기되지 않고 있는지 확인하세요. 같은 네임스페이스의 TempOldestAge(초)가 1800을 넘었으면 삭제 실패입니다. (KAN-38)"
+  alarm_description = "accentury ${var.env}: AI 호스트의 임시 디렉터리에 파일이 ${var.ai_temp_residue_threshold}개 이상 남아 있습니다. 청소 잡(KAN-27)이 막혔는지, 원본 음성이 파기되지 않고 있는지 확인하세요. AI 호스트에서 journalctl -u accentury-ai-health.service의 tempOldestAge가 1800초를 넘었으면 삭제 실패입니다. (KAN-38)"
 
   namespace   = var.ai_metric_namespace
   metric_name = "TempFiles"

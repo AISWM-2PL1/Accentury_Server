@@ -1,5 +1,7 @@
 provider "aws" {
   region = var.region
+  # 2026-12 계정 이전(KAN-373) 뒤의 계정. 다른 자격 증명으로 실수로 plan, apply하면 바로 실패한다.
+  allowed_account_ids = ["668774618333"]
 
   # 모든 생성 리소스에 env 태그를 일괄 적용한다 (KAN-140, KAN-35 비용 태그 AC).
   default_tags {
@@ -15,6 +17,8 @@ provider "aws" {
 provider "aws" {
   alias  = "us_east_1"
   region = "us-east-1"
+  # 2026-12 계정 이전(KAN-373) 뒤의 계정. 다른 자격 증명으로 실수로 plan, apply하면 바로 실패한다.
+  allowed_account_ids = ["668774618333"]
 
   default_tags {
     tags = {
@@ -30,6 +34,8 @@ provider "aws" {
 provider "aws" {
   alias  = "chatbot"
   region = "us-east-2"
+  # 2026-12 계정 이전(KAN-373) 뒤의 계정. 다른 자격 증명으로 실수로 plan, apply하면 바로 실패한다.
+  allowed_account_ids = ["668774618333"]
 
   default_tags {
     tags = {
