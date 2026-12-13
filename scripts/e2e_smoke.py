@@ -5,12 +5,13 @@
 통과시킨 적이 없고 BE와 AI 서버를 실제로 붙여 본 적도 없다 (BE 테스트는 AI를 목으로
 대체한다). 이 스크립트가 그 자리를 메운다.
 
-    scripts/e2e_smoke.py --base-url https://api.staging.accentury.app
-    scripts/e2e_smoke.py --base-url https://api.staging.accentury.app \
+    scripts/e2e_smoke.py --base-url http://127.0.0.1:8080 --synthetic-key <로컬 관리자 토큰>
+    scripts/e2e_smoke.py --base-url https://accentury.app --synthetic-key <관리자 토큰> \
         --voice-wav samples/1-5.wav
 
-대상은 ``--base-url`` 하나로만 갈린다 - staging과 prod에서 같은 스크립트가 같은 시나리오를
-돈다 (티켓 Requirements).
+대상은 ``--base-url`` 하나로만 갈린다 - 러너의 로컬 풀스택(``scripts/compose-smoke.sh``, 가짜 엔진
+AI)과 prod에서 같은 스크립트가 같은 시나리오를 돈다 (티켓 Requirements, KAN-376). staging은
+2026-12에 없앴다.
 
 두 갈래로 갈리는 이유 (2026-09-05, KAN-22)
 ------------------------------------------
@@ -28,6 +29,9 @@ AI가 실모델이 되면서 **합성 사인파로는 점수가 나오지 않는
 
 억양 점수를 원하는 값으로 고정하던 손잡이(``--pin-intonation``)는 스텁 전용이라 함께
 없앴다 - 실모델은 오디오만 본다.
+
+로컬 풀스택의 가짜 엔진 AI(``ai/app/fake.py``)는 내용을 보지 않고 점수를 해시로 내므로, 합성
+사인파로도 결과 검산까지 간다 (KAN-376의 compose 스모크가 도는 갈래).
 
 표준 라이브러리만 쓴다. 스모크 한 번 돌리자고 배포 파이프라인(KAN-128) 러너에 pip install을
 시키면 그 설치 실패가 곧 배포 게이트 실패가 되기 때문이다. 파일 하나를 복사해 어디서든
