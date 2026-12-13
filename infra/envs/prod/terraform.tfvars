@@ -49,7 +49,8 @@ translation_records_enabled = true
 voice_report_enabled = true
 
 # 슬랙 Chatbot 채널 설정의 소유 (KAN-273). 채널 하나에 계정당 설정이 하나뿐이라 prod가 두 채널 설정을 모두 갖는다.
-# 2026-12 계정 이전(KAN-373) 뒤 새 계정에는 staging이 없어 #infra-alerts에 붙이는 다른 환경 토픽이 없다. staging을 다시 지으면 prod에서 채널 설정을 -replace로 다시 만든다 (docs/ops/alarms.md "staging을 다시 지은 뒤").
+# 2026-12 계정 이전(KAN-373) 뒤 새 계정에는 staging이 없어 #infra-alerts에 붙이는 다른 환경 토픽이 없다. staging을 다시 지으면 먼저 이 값을
+# ["staging"]으로 되돌려 prod를 apply한다. -replace는 값이 이미 ["staging"]인데 구독이 끊겼을 때만 쓴다 (docs/ops/alarms.md "staging을 다시 지은 뒤").
 slack_channel_configs_enabled = true
 slack_infra_alerts_peer_envs  = []
 

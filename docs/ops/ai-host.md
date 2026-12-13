@@ -227,14 +227,15 @@ EC2 Image Builder로 docker와 ai 이미지를 미리 넣은 AMI(`modules/ai-ami
 불규칙해 **두 환경 tfvars에 넣지 않는다.** 실측은 history의 KAN-285 항목, 판단 근거는 decisions에 있다. 지연 로딩을
 넘는 길은 Fast Snapshot Restore뿐이고 쓰지 않기로 했다.
 
-남은 것은 `modules/ai-ami`(파이프라인, 레시피, 빌드 역할과 SG - prod 스택, tfvars `ai_ami_pipeline_enabled`, prod만
-true)와 user_data의 "있으면 건너뛰기"(docker, compose 버전 검사)다. 파이프라인은 FSR을 켜 보거나 가중치를 이미지 밖으로
-빼는 날 다시 쓸 수 있다. 비용은 구운 AMI의 스냅샷(20GiB, 월 1달러 미만)뿐이다 - 되돌림용으로 하나 두고 그 전 것은 등록
-해제한다. 파이프라인을 치우려면 prod tfvars의 `ai_ami_pipeline_enabled`를 false로 apply한다 (AMI는 남는다).
+남은 것은 `modules/ai-ami`(파이프라인, 레시피, 빌드 역할과 SG - prod 스택, tfvars `ai_ami_pipeline_enabled`)와 user_data의
+"있으면 건너뛰기"(docker, compose 버전 검사)다. 파이프라인은 2026-12 새 계정 이전(KAN-372 비용 점검)부터 두 환경 모두 꺼 두었다.
+FSR을 켜 보거나 가중치를 이미지 밖으로 빼는 날 prod tfvars의 `ai_ami_pipeline_enabled`를 true로 apply해 다시 쓸 수 있다.
+켠 동안의 비용은 구운 AMI의 스냅샷(20GiB, 월 1달러 미만)뿐이다 - 되돌림용으로 하나 두고 그 전 것은 등록 해제한다. 다시 false로
+apply하면 파이프라인만 지워지고 AMI는 남는다.
 
 | 항목 | 값 |
 | --- | --- |
-| 실행 | `aws imagebuilder start-image-pipeline-execution --image-pipeline-arn "$(terraform -chdir=infra/envs/prod output -raw ai_ami_pipeline_arn)"` (약 20분). 결과는 `list-image-pipeline-images`, 실패 로그는 출력 `ai_ami_build_log_group` |
+| 실행 | 파이프라인을 켠 뒤에만 쓴다. 꺼 둔 동안은 출력 `ai_ami_pipeline_arn`이 null이라 아래 명령이 실패한다. `aws imagebuilder start-image-pipeline-execution --image-pipeline-arn "$(terraform -chdir=infra/envs/prod output -raw ai_ami_pipeline_arn)"` (약 20분). 결과는 `list-image-pipeline-images`, 실패 로그는 출력 `ai_ami_build_log_group` |
 | 부모 이미지 | SSM 퍼블릭 파라미터 참조 `ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64` - 빌드 때마다 그때의 최신 AL2023. Image Builder 관리형 AL2023 이미지는 이 리전에 DOCKER 형식뿐이라 못 쓴다 |
 | 컴포넌트 | `modules/ai-ami/component.yml` - docker 설치, compose 플러그인, SSM `/accentury/prod/IMAGE_TAG`를 읽어 ECR pull, docker 정지. user_data.sh.tftpl의 같은 단계를 옮긴 것이라 두 파일이 같은 결과를 만들어야 한다. 로그인 토큰은 AMI에 남기지 않는다 |
 | 빌드 인스턴스 | ai 호스트와 같은 타입(tfvars `ai_instance_type`, 지금 c7i.large), prod 퍼블릭 서브넷, 전용 SG(인바운드 없음, 아웃바운드 443만), IMDSv2, 실패 시 종료. `resource_tags`에 `Name`은 예약 키라 못 넣는다 |

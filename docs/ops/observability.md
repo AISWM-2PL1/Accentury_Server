@@ -99,7 +99,7 @@ sudo /opt/accentury/ai-health-metric.sh
 | 차원 | `env`, `stage`, `warm` |
 | `stage` | `lockWait`, `workerLoad`, `model`, `transcribe`, `gate`, `align`, `f0`, `scoring`, `total` |
 | `warm` | `cold`(그 워커에서 MFA `align`이 처음 실제로 돈 요청까지), `warm` |
-| 보는 곳 | 평소에는 요청 종료 로그의 `stages=`를 Logs Insights로 파싱해 p50과 p95를 낸다. 지표가 필요하면 AI 호스트에서 `sudo touch /etc/accentury/stage-metrics.on`으로 켜고(다음 1분 회차부터 올라간다) 다 쟀으면 파일을 지운다. 켠 동안은 CloudWatch 콘솔의 지표 검색(`accentury/ai` > `StageDuration`, 통계 p50과 p95)으로 본다 |
+| 보는 곳 | 평소에는 요청 종료 로그의 `stages=`를 Logs Insights로 파싱해 p50과 p95를 낸다. 지표가 필요하면 AI 호스트에서 `sudo touch /etc/accentury/stage-metrics.on`으로 켜고(다음 1분 회차부터 올라간다) 다 쟀으면 파일을 지운다. 켠 뒤 첫 1분 값은 버린다. 꺼 둔 동안 앱이 계열마다 쌓아 둔 표본(최대 150개)이 그 회차에 현재 분으로 한꺼번에 올라가기 때문이다. 타이머가 꺼 둔 동안에도 표본을 비우도록 고치는 일은 AI 호스트를 교체하는 KAN-381에서 함께 한다. 켠 동안은 CloudWatch 콘솔의 지표 검색(`accentury/ai` > `StageDuration`, 통계 p50과 p95)으로 본다 |
 
 `stage` 이름의 정본은 `ai/app/stages.py`의 `STAGES`다. 바깥 넷(`lockWait`, `workerLoad`, `model`, `total`)은 어댑터가 잰다. 안쪽
 다섯(`transcribe`~`scoring`)은 전달본 `Track1Scorer.score` 안쪽 구간이라 전달본이 봉투의 `detail.stageMs`로 싣고, 어댑터
@@ -208,10 +208,14 @@ aws cloudwatch list-metrics --region "$REGION" --namespace accentury/backend --r
 aws cloudwatch list-metrics --region "$REGION" --namespace accentury/ai \
   --query 'Metrics[].MetricName' --output text | tr '\t' '\n' | sort -u
 
-# 3-1. 단계별 지연이 올라오는가 (KAN-204). 분석을 한 건이라도 돌린 뒤에 본다 -
-#      표본이 없는 계열은 지표 자체가 생기지 않는다. 안쪽 다섯(transcribe~scoring)도 보여야 한다 (KAN-293).
+# 3-1. 단계별 지연이 남는가 (KAN-204). 분석을 한 건이라도 돌린 뒤에 본다. StageDuration 지표는 기본으로 꺼져 있어(KAN-372,
+#      위 "AI 추론 단계별 지연 지표" 절) 평소에는 ai 로그의 요청 종료 줄에 stages=가 남는지만 본다. 표시 파일로 지표를 켠
+#      동안에는 list-metrics에도 단계가 보여야 하고, 안쪽 다섯(transcribe~scoring)도 보여야 한다 (KAN-293).
+#      로그는 오래된 줄부터 나오므로 최근 15분으로 좁힌다. 그 안에 분석이 없었으면 빈 결과다.
+aws logs filter-log-events --region "$REGION" --log-group-name "$(terraform output -raw ai_log_group)" \
+  --start-time "$(( ($(date +%s) - 900) * 1000 ))" --filter-pattern '"stages="' --max-items 3 --query 'events[].message' --output text
 aws cloudwatch list-metrics --region "$REGION" --namespace accentury/ai \
-  --metric-name StageDuration --query 'Metrics[].Dimensions[?Name==`stage`].Value' --output text
+  --metric-name StageDuration --query 'Metrics[].Dimensions[?Name==`stage`].Value' --output text   # 지표를 켠 동안만
 
 # 4. ai 컨테이너 로그가 오는가 (KAN-203). 스트림 이름의 인스턴스 ID가 지금 도는 인스턴스와 같아야 한다
 aws logs describe-log-streams --region "$REGION" --log-group-name "$(terraform output -raw ai_log_group)" \

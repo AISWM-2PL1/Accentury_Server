@@ -129,7 +129,7 @@ output "training_key_prefix" {
 
 output "ai_ami_pipeline_arn" {
   value       = one(module.ai_ami[*].pipeline_arn)
-  description = "AI 호스트 AMI 사전 적재 파이프라인 ARN (KAN-285). ai_ami_pipeline_enabled인 환경(prod)만 값이 있다. 실행: aws imagebuilder start-image-pipeline-execution --image-pipeline-arn <이 값>"
+  description = "AI 호스트 AMI 사전 적재 파이프라인 ARN (KAN-285). ai_ami_pipeline_enabled인 환경만 값이 있고, 지금은 꺼 두어 null이다. 실행: aws imagebuilder start-image-pipeline-execution --image-pipeline-arn <이 값>"
 }
 
 output "ai_ami_build_log_group" {

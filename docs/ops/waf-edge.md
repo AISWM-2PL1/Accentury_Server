@@ -219,7 +219,7 @@ VPC DNS, ECS 태스크 메타데이터, Time Sync는 SG가 거르지 않으므�
 
 trail은 계정에 하나다(`accentury-account-audit`, 전 리전, 로그 파일 검증). 관리 이벤트는 읽기와 쓰기를 모두
 남겨 SSM `GetParameter`, Secrets Manager `GetSecretValue`도 기록된다. S3 데이터 이벤트는 음성 버킷(`accentury-voice-<account_id>`, KAN-269)과 tfstate
-버킷 객체만 남긴다. 옛 staging 학습 버킷(`accentury-staging-training-<account_id>`)도 사람이 정리할 때까지 대상에 남긴다. 로그는 `accentury-cloudtrail-<account_id>`에 1년 보관한다.
+버킷 객체만 남긴다. 로그는 `accentury-cloudtrail-<account_id>`에 1년 보관한다.
 
 ```
 # 최근 음성 버킷 객체 읽기 (CloudTrail 콘솔 이벤트 기록은 데이터 이벤트를 보여 주지 않는다 - 버킷의 로그를 본다)
@@ -228,7 +228,8 @@ aws s3 ls s3://accentury-cloudtrail-<account_id>/AWSLogs/<account_id>/CloudTrail
 aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=GetParameter --max-results 5
 ```
 
-GuardDuty는 서울 리전 detector 하나다. 켜 둔 보호는 S3 데이터 이벤트와 RDS 로그인 이벤트뿐이고, AWS가 기본으로 켜는
-EKS 감사 로그, Lambda 네트워크 로그, EBS 악성코드 검사는 `audit.tf`가 끈다. RDS 보호 밑의 데이터 활동 감시(`RDS_DATA_RISK`)는
+GuardDuty는 서울 리전 detector 하나다. 켜 둔 보호는 S3 데이터 이벤트뿐이다. RDS 로그인 이벤트는 2026-12 비용 절감(KAN-372)으로
+껐으므로, GuardDuty가 조용하다고 RDS 무차별 로그인 시도가 없었다는 뜻은 아니다. AWS가 기본으로 켜는
+EKS 감사 로그, Lambda 네트워크 로그, EBS 악성코드 검사도 `audit.tf`가 끈다. RDS 보호 밑의 데이터 활동 감시(`RDS_DATA_RISK`)는
 꺼져 있고, provider가 이 이름을 받지 않아 코드가 아니라 콘솔에서 관리한다. 발견 사항 중 심각도 4 이상(Medium, High,
 Critical)은 슬랙 `#infra-alerts`로 오고, Low는 콘솔 GuardDuty에서만 본다 (KAN-310, [alarms.md "GuardDuty 결과"](alarms.md#guardduty-결과-kan-310)).

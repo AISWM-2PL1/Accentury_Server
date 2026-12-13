@@ -131,11 +131,11 @@ PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke
 
 `ai/` 컨테이너는 모델 담당이 만든 이미지 `accentury-track1`(KAN-159, MFA + Whisper large-v3 + Praat)을 `ai/Dockerfile`의 `FROM` 베이스로 쓴다(KAN-22). 그 이미지는 ECR `accentury/ai-model`에 두고, CI가 아니라 **모델 담당이 직접 push한다**. 배포용 리포지토리 2개(`accentury/backend`, `accentury/ai`)는 `scripts/push-images.sh`가 commit SHA 태그로 자동 push하는 곳이라 **손으로 올린 이미지를 섞지 않는다.**
 
-- 권한: IAM 사용자 `jaeyoung`(AdministratorAccess). 콘솔에서 발급하고 Terraform 밖에 둔다(다른 팀원 IAM 사용자와 같다). 리포지토리 한정 정책은 만들지 않는다(2026-08-31 결정, KAN-173).
+- 권한: IAM 사용자 `accentury_admin` 또는 `seongju`(둘 다 AdministratorAccess). 콘솔에서 발급하고 Terraform 밖에 둔다. 리포지토리 한정 정책은 만들지 않는다(2026-08-31 결정, KAN-173). 옛 계정에서 이 일을 하던 `jaeyoung`은 새 계정(2026-12, KAN-373)에 만들지 않았다.
 - 태그: 모델 해시(예: `3af5ff6`). 날짜 태그를 쓰지 않는다. IMMUTABLE이라 같은 태그는 다시 올릴 수 없고, 모델이 바뀌면 새 해시 태그로 올린다.
 - 플랫폼: linux/amd64. 맥에서 빌드하면 `--platform linux/amd64`를 붙인다. arm64로 올린 태그는 IMMUTABLE이라 되돌릴 수 없다.
 
-모델 담당 PC에서(`aws configure`로 `jaeyoung` 액세스 키를 넣은 뒤) 아래처럼 올린다.
+올리는 사람의 PC에서(`aws configure`로 위 IAM 사용자의 액세스 키를 넣은 뒤) 아래처럼 올린다. `ai/model-patch/`의 이미지는 `ai/model-patch/build.sh --push`가 같은 일을 한다.
 
 ```
 AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
@@ -167,4 +167,6 @@ docker image inspect "${REGISTRY}/accentury/ai-model:${MODEL_HASH}" \
 
 ### 이미지 크기와 ECR 상한
 
-ECR이 보여 주는 압축 크기로 `accentury/ai:3863765`가 약 1.8GB(모델 베이스 `ai-model:7860a53` 약 1.7GB 위), `accentury/backend:3863765`가 약 0.2GB다(2026-12-13 새 계정 ECR 조회). 같은 리포지토리 안에서 베이스 레이어는 한 번만 저장되므로 SHA 태그마다 늘어나는 것은 앱 레이어뿐이다. 보관 개수는 backend와 ai 모두 최근 10개다(2026-12 비용 절감, KAN-372, `infra/bootstrap/ecr.tf`). `verified-<sha>`는 같은 이미지에 붙는 태그라 개수에 더해지지 않는다. 수동 실행으로 되돌릴 수 있는 범위도 이 10개다.
+ECR이 보여 주는 압축 크기로 `accentury/ai:3863765`가 약 1.8GB(모델 베이스 `ai-model:7860a53` 약 1.7GB 위), `accentury/backend:3863765`가 약 0.2GB다(2026-12-13 새 계정 ECR 조회). 같은 리포지토리 안에서 베이스 레이어는 한 번만 저장되므로 SHA 태그마다 늘어나는 것은 앱 레이어뿐이다.
+
+보관 규칙은 `infra/bootstrap/ecr.tf`에 있다. backend와 ai는 `verified-` 태그가 붙은 이미지를 최근 20개 남기고, 그 밖의 태그 있는 이미지(검증을 통과하지 못한 빌드)는 최근 10개 항목 안에 들 때만 남긴다. 태그 없는 이미지는 하루 뒤 지운다. ECR이 세는 것은 태그가 아니라 이미지 항목이다. 빌드 한 번이 인덱스 1개와 태그 없는 하위 매니페스트 2개(이미지, provenance 증명)로 3개를 차지하는데(2026-12-13 CI 빌드 `3593c39` 실측), `verified-` 규칙은 태그가 붙은 인덱스만 세므로 20개가 곧 빌드 20번이다. 수동 실행으로 되돌릴 수 있는 범위도 verified가 남은 최근 20번의 빌드다. Dev 병합마다 빌드하므로 prod가 쓰는 이미지는 그 Release 뒤 Dev 병합 19번까지 남고 20번째에 만료된다. 직전 Release 이미지(수동 롤백 대상)는 두 Release 간격의 Dev 병합을 합쳐 19번까지 남는다. 그보다 길어지면 Release를 먼저 하거나 `ecr.tf`의 값을 올린다.
