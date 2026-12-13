@@ -58,8 +58,12 @@ slack_guardduty_findings_enabled = true
 
 ssm_prefix = "/accentury/prod"
 
-# prod 역할은 ECR push 불가 (KAN-128 승격 모델). staging이 검증한 SHA만 반영한다.
+# prod 배포 역할은 ECR push 불가 (KAN-128). 이미지는 빌드 역할이 만들고 러너 검증(verified 태그)을 통과한 SHA만 반영한다.
 ci_image_push = false
+
+# 이미지 빌드 역할 (KAN-376). staging이 없어져 계정에 하나뿐인 빌드 역할을 prod 스택이 갖는다.
+# GitHub의 build environment(Dev 전용)가 맡는다 (docs/ops/github.md).
+github_build_environment = "build"
 
 # prod는 실수로 지워지면 안 된다. destroy하려면 먼저 이 값을 false로 apply한다.
 db_deletion_protection = true

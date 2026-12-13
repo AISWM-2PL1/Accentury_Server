@@ -7,10 +7,15 @@
 # FastAPI 앱을 slim 이미지(ai/Dockerfile.fake)에 얹고 ACCENTURY_AI_ANALYSIS_ENGINE=fake로 띄운다 -
 # 점수는 correlationId의 해시이고 추론이 아니다 (ai/app/fake.py). 이 엔진은 배포 compose의
 # ACCENTURY_AI_INTERNAL_TOKEN_REQUIRED=true와 양립하지 않아 운영에서는 기동이 거부된다.
-# 실모델이 필요한 확인은 여전히 staging에서 한다 (deploy.yml의 스모크, ai/tests/contract).
+# 실모델 이미지가 뜨는지는 Dev 푸시 뒤 deploy.yml의 verify가 러너에서 보고(scripts/ai-image-check.sh),
+# 실모델 채점은 prod 스모크와 계약 스위트(ai/tests/contract)가 본다 (KAN-376).
 #
 #   docker compose up -d --build
 #   docker compose down -v
+#
+# 이 스택으로 전 구간 스모크(scripts/e2e_smoke.py)를 한 번에 돌리고 내리려면 scripts/compose-smoke.sh다 (KAN-376).
+# PR의 compose-smoke(test.yml)와 Dev 푸시의 verify(deploy.yml)가 같은 스크립트를 부른다. 이 파일의 환경 변수를
+# 바꾸면 두 검증의 조건도 함께 바뀐다.
 #
 # 개발용 DB만 필요하면 이 파일이 아니라 backend/docker-compose.yml을 쓴다 - IDE에서 bootRun을
 # 띄우고 localhost:5432를 보는 일상 workflow는 그쪽이 정본이다. 두 스택은 포트도 볼륨도

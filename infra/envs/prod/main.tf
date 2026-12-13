@@ -284,6 +284,7 @@ module "deploy" {
   github_app_repository       = var.github_app_repository
   ssm_prefix                  = var.ssm_prefix
   ci_image_push               = var.ci_image_push
+  github_build_environment    = var.github_build_environment
   web_bucket_arn              = module.edge.web_bucket_arn
   cloudfront_distribution_arn = module.edge.distribution_arn
 
