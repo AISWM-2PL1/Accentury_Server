@@ -96,7 +96,13 @@ variable "ssm_prefix" {
 
 variable "ci_image_push" {
   type        = bool
-  description = "배포 역할의 ECR push 권한 (KAN-128 승격 모델). staging true, prod false - prod 이미지는 언제나 staging을 거친 SHA다."
+  description = "배포 역할의 ECR push 권한 (KAN-128). prod는 false다 - 이미지는 빌드 역할(github_build_environment, KAN-376)이 만들고 배포 역할은 러너 검증을 통과한 SHA를 고르기만 한다."
+}
+
+variable "github_build_environment" {
+  type        = string
+  default     = null
+  description = "이미지 빌드 역할(accentury-prod-github-build)을 맡는 Accentury_Server의 GitHub environment 이름 (KAN-376). 그 environment의 deployment branch policy는 Dev 하나다. null이면 역할을 만들지 않는다."
 }
 
 variable "waf_enforce" {

@@ -3,8 +3,9 @@
 # 환경마다 역할이 따로 있고, 신뢰 정책의 sub 조건이 GitHub environment 이름(staging | prod)에
 # 묶인다. staging 워크플로가 받은 토큰으로는 prod 역할을 맡을 수 없다 (KAN-35 자격 증명 분리
 # AC의 CI 쪽 경계). 어느 브랜치가 그 environment로 배포할 수 있는지는 GitHub 저장소의
-# environment deployment branch policy가 정한다 (staging = Dev, prod = Release,
-# docs/ops/github.md "deployment branch policy").
+# environment deployment branch policy가 정한다 (prod = Release, build = Dev. staging = Dev는
+# 2026-12까지, docs/ops/github.md "deployment branch policy"). 이미지 빌드 역할(아래 github-build,
+# KAN-376)은 환경이 아니라 빌드 전용 environment(build)에 묶인다.
 #
 # sub 형식은 repo:OWNER/REPO:environment:NAME이다. 워크플로 job이 `environment:`를 지정하면
 # 토큰의 sub가 ref(브랜치) 형식이 아니라 environment 형식으로 나온다. 브랜치 형식(ref:refs/heads/Dev)
@@ -26,12 +27,23 @@
 locals {
   name = "accentury-${var.env}"
 
+  # 역할마다 맡을 수 있는 (저장소, environment). 빌드 역할은 github_build_environment가 있을 때만 있다 (KAN-376).
+  role_principals = merge(
+    {
+      server = { repo = var.github_server_repository, environment = var.env }
+      app    = { repo = var.github_app_repository, environment = var.env }
+    },
+    var.github_build_environment == null ? {} : {
+      build = { repo = var.github_server_repository, environment = var.github_build_environment }
+    },
+  )
+
   # 역할별 sub 목록. 형식 문자열은 여기 한 곳에만 둔다 - 두 벌로 복사해 두면 sub 형식을 바꿀 때
   # 한쪽만 고쳐 한 역할만 Not authorized로 남는 실수가 난다 (PR #63 리뷰).
   subjects = {
-    for key, repo in { server = var.github_server_repository, app = var.github_app_repository } : key => [
-      "repo:${var.github_owner}/${repo.name}:environment:${var.env}",
-      "repo:${var.github_owner}@${var.github_owner_id}/${repo.name}@${repo.id}:environment:${var.env}",
+    for key, p in local.role_principals : key => [
+      "repo:${var.github_owner}/${p.repo.name}:environment:${p.environment}",
+      "repo:${var.github_owner}@${var.github_owner_id}/${p.repo.name}@${p.repo.id}:environment:${p.environment}",
     ]
   }
 }
@@ -117,8 +129,9 @@ resource "aws_iam_role_policy" "web_deploy" {
 #
 # 파이프라인(.github/workflows/deploy.yml)이 하는 일과 1:1로 대응한다. 태그 조회와 SSM IMAGE_TAG
 # 갱신, Run Command로 ai 호스트에 reload 지시와 결과 조회, backend 태스크 정의 리비전 등록과
-# update-service, 배포 상태 조회, 스모크용 관리자 토큰 읽기. ECR push는 staging 역할만 갖는다
-# (승격 모델) - prod 역할로는 새 이미지를 만들 수 없고 staging이 검증한 SHA를 고를 수만 있다.
+# update-service, 배포 상태 조회, 스모크용 관리자 토큰 읽기. ECR push는 주지 않는다(ci_image_push, prod는
+# false) - 이미지는 빌드 역할(아래 github-build, KAN-376)이 만들고, 배포 역할은 러너 검증을 통과한 SHA를
+# 고를 수만 있다. staging이 있던 동안(KAN-128에서 KAN-372까지)은 staging 배포 역할이 push했다.
 #
 # Run Command는 ASG의 InService 인스턴스를 한 대씩 순서대로 보낸다 (KAN-201 - ALB 뒤 여러 대가 한꺼번에
 # reload하면 전부 대상 그룹에서 빠진다). 인스턴스 ID는 실행 때마다 ASG에서 읽으므로(DescribeAutoScalingGroups)
@@ -282,8 +295,8 @@ data "aws_iam_policy_document" "image_deploy" {
     resources = concat(local.ecr_repository_arns, local.ecr_base_image_arns)
   }
 
-  # push는 staging만 (ci_image_push). 삭제 권한은 어디에도 없다 - IMMUTABLE 태그를 지워 다시 올리는
-  # 일은 사람이 콘솔에서 의도적으로만 한다.
+  # 배포 역할의 push는 ci_image_push가 true일 때만이다(옛 staging 스택만 true였다). 삭제 권한은 어디에도 없다 -
+  # IMMUTABLE 태그를 지워 다시 올리는 일은 사람이 콘솔에서 의도적으로만 한다.
   dynamic "statement" {
     for_each = var.ci_image_push ? [1] : []
 
@@ -304,4 +317,63 @@ resource "aws_iam_role_policy" "image_deploy" {
   name   = "image-deploy"
   role   = aws_iam_role.github_deploy.id
   policy = data.aws_iam_policy_document.image_deploy.json
+}
+
+# ---- 이미지 빌드 역할 (KAN-376) ----
+#
+# staging이 없어진 뒤(KAN-372) 이미지를 만들고 검증 표시를 붙이는 주체다. Dev push의 build job과 verify job
+# (.github/workflows/deploy.yml)이 GitHub environment `build`로 맡는다. 할 수 있는 일은 ECR 세 리포지토리 읽기와
+# 배포용 두 리포지토리 push(verified 태그 붙이기 포함)뿐이다. SSM, Run Command, ECS 권한이 없어 이 역할로는 어느
+# 환경에도 반영할 수 없다 - 반영은 배포 역할(github-deploy)만 하고, 그 역할은 ECR을 조회만 한다.
+#
+# prod environment에 묶지 않는 이유: prod에는 required reviewers가 걸려 있어 Dev push마다 승인을 기다리게 된다.
+# 어느 브랜치가 build environment를 쓸 수 있는지는 GitHub deployment branch policy(Dev)가 정한다
+# (docs/ops/github.md "deployment branch policy"). 계정에 하나만 있으면 되므로 prod 스택만 만든다.
+resource "aws_iam_role" "github_build" {
+  count = var.github_build_environment == null ? 0 : 1
+
+  name               = "${local.name}-github-build"
+  assume_role_policy = data.aws_iam_policy_document.assume["build"].json
+}
+
+data "aws_iam_policy_document" "image_build" {
+  statement {
+    sid       = "EcrAuth"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+
+  # 빌드는 ai 이미지의 베이스(accentury/ai-model)를 pull하고, 검증은 방금 올린 두 이미지를 다시 pull한다.
+  # 태그 실재 확인(describe-images)과 verified 태그용 매니페스트 읽기(batch-get-image)도 여기다.
+  statement {
+    sid = "EcrRead"
+    actions = [
+      "ecr:DescribeImages",
+      "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:BatchCheckLayerAvailability",
+    ]
+    resources = concat(local.ecr_repository_arns, local.ecr_base_image_arns)
+  }
+
+  # 배포용 두 리포지토리에만 push한다. verified 태그는 같은 매니페스트에 태그를 하나 더 붙이는 PutImage다.
+  # ai-model은 모델 담당이 사람 자격으로 올리는 곳이라 넣지 않는다 (KAN-173). 삭제 권한은 없다.
+  statement {
+    sid = "EcrPush"
+    actions = [
+      "ecr:InitiateLayerUpload",
+      "ecr:UploadLayerPart",
+      "ecr:CompleteLayerUpload",
+      "ecr:PutImage",
+    ]
+    resources = local.ecr_repository_arns
+  }
+}
+
+resource "aws_iam_role_policy" "image_build" {
+  count = var.github_build_environment == null ? 0 : 1
+
+  name   = "image-build"
+  role   = aws_iam_role.github_build[0].id
+  policy = data.aws_iam_policy_document.image_build.json
 }

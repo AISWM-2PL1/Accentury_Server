@@ -1,0 +1,7 @@
+# scripts/compose-smoke.sh 전용 오버레이 (KAN-376). backend를 소스에서 빌드하지 않고 BACKEND_IMAGE로 띄운다 -
+# deploy.yml의 verify가 "ECR에 올린 바로 그 이미지"를 검증해야 verified 태그가 그 이미지를 가리킨다.
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE가 필요하다}
+    # 레지스트리에 다시 묻지 않는다. 로컬에 없으면 pull이 아니라 실패다 - 검증할 이미지는 워크플로가 먼저 받아 둔다.
+    pull_policy: never

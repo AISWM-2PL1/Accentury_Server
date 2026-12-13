@@ -1,13 +1,14 @@
 # 배포
 
-웹 버킷에 손으로 올리는 정적 자산(App Link 검증 파일, 등급 공유 이미지)과, BE와 AI 이미지를 staging에서 prod로 승격하는 이미지 배포 파이프라인, 실모델 베이스 이미지 push를 다룬다.
+웹 버킷에 손으로 올리는 정적 자산(App Link 검증 파일, 등급 공유 이미지)과, BE와 AI 이미지를 GitHub 러너에서 검증하고 prod로 승격하는 이미지 배포 파이프라인, 실모델 베이스 이미지 push를 다룬다.
 
 관련 코드:
-- [.github/workflows/deploy.yml](../../.github/workflows/deploy.yml) (Image Deploy)
+- [.github/workflows/deploy.yml](../../.github/workflows/deploy.yml) (Image Deploy), [.github/workflows/test.yml](../../.github/workflows/test.yml) (`compose-smoke`)
 - [scripts/push-images.sh](../../scripts/push-images.sh), [scripts/e2e_smoke.py](../../scripts/e2e_smoke.py)
+- [scripts/compose-smoke.sh](../../scripts/compose-smoke.sh), [scripts/ai-image-check.sh](../../scripts/ai-image-check.sh) (러너 검증, KAN-376)
 - [scripts/publish-well-known.sh](../../scripts/publish-well-known.sh), [scripts/publish-share-assets.sh](../../scripts/publish-share-assets.sh)
 - [infra/well-known](../../infra/well-known), [infra/share-assets](../../infra/share-assets)
-- [infra/modules/deploy](../../infra/modules/deploy) (`image-deploy` 정책)
+- [infra/modules/deploy](../../infra/modules/deploy) (`image-deploy`, `image-build` 정책)
 - [infra/bootstrap/ecr.tf](../../infra/bootstrap/ecr.tf)
 - [ai/Dockerfile](../../ai/Dockerfile) (`ARG MODEL_TAG`)
 
@@ -53,13 +54,14 @@ scripts/publish-share-assets.sh staging     # 또는 prod
 
 ## 이미지 배포 파이프라인과 롤백 (KAN-128)
 
-`.github/workflows/deploy.yml`(Actions 이름 "Image Deploy")이 한다. 승격 모델이라 이미지는 Dev 푸시에서 한 번만 만들고, prod는 그 SHA를 고르기만 한다.
+`.github/workflows/deploy.yml`(Actions 이름 "Image Deploy")이 한다. 승격 모델이라 이미지는 Dev 푸시에서 한 번만 만들고, 러너 검증을 통과한 그 SHA를 prod가 고르기만 한다. 2026-12까지는 검증을 staging 반영과 스모크가 했고, staging을 없앤 뒤(KAN-372) GitHub 러너 안으로 옮겼다(KAN-376).
 
 | 트리거 | 하는 일 |
 | --- | --- |
-| Dev 푸시 (`backend/**`, `ai/**`, `scripts/push-images.sh`, `scripts/e2e_smoke.py`, `.github/workflows/deploy.yml`) | `scripts/push-images.sh`로 두 이미지를 commit SHA 7자리 태그로 ECR에 push(이미 있으면 건너뜀) → staging 반영 → E2E 스모크 → `verified-<sha>` 표시 |
-| Release 푸시 (같은 paths) | 빌드 없음. merge commit의 2번째 부모(Dev 끝)부터 거슬러 **처음 만나는 빌드된 SHA**가 후보다. 그 SHA에 `verified-<sha>` 태그(staging 반영과 스모크 통과 표시)가 없으면 더 오래된 것으로 건너뛰지 않고 실패한다(서버 변경이 조용히 빠지는 것을 막는다). environment `prod`의 required reviewers 승인 대기 → prod 반영 → E2E 스모크(KAN-217) |
-| 수동 실행 | 환경과 `image_tag` 선택. `image_tag`는 커밋 SHA hex(소문자, 7자에서 40자, 보통 7자)만 받고, 다른 형식이면 AWS 자격 증명을 받기 전 "수동 입력 형식 확인" 단계에서 실패한다(prod는 승인 게이트 뒤). ECR 대조는 고정 문자열 비교다. 롤백에 쓰는 직전 SSM `IMAGE_TAG`와 원격 스크립트에 넣는 태그는 ECR 태그 문자 집합(영문, 숫자, 점, 밑줄, 하이픈, 128자 이하)으로 한 번 더 검사한다. 비우면 staging은 현재 커밋 빌드, prod는 위 승격 규칙. **롤백 = 이전 SHA를 `image_tag`에 넣는 것**(같은 절차, 재빌드 없음) |
+| Dev 푸시 (`backend/**`, `ai/**`, `scripts/push-images.sh`, `scripts/e2e_smoke.py`, 러너 검증 스크립트 3개, `docker-compose.yml`, `.github/workflows/deploy.yml`) | build: `scripts/push-images.sh`로 두 이미지를 commit SHA 7자리 태그로 ECR에 push(이미 있으면 건너뜀) → verify: 러너 검증(아래 절) → `verified-<sha>` 표시. 어느 환경에도 반영하지 않는다 |
+| Release 푸시 (같은 paths) | 빌드 없음. merge commit의 2번째 부모(Dev 끝)부터 거슬러 **처음 만나는 빌드된 SHA**가 후보다. 그 SHA에 `verified-<sha>` 태그(러너 검증 통과 표시)가 없으면 더 오래된 것으로 건너뛰지 않고 실패한다(서버 변경이 조용히 빠지는 것을 막는다). environment `prod`의 required reviewers 승인 대기 → prod 반영 → E2E 스모크(KAN-217) |
+| 수동 실행 `prod` | `image_tag`는 커밋 SHA hex(소문자, 7자에서 40자, 보통 7자)만 받고, 다른 형식이면 AWS 자격 증명을 받기 전 "수동 입력 형식 확인" 단계에서 실패한다(승인 게이트 뒤). ECR 대조는 고정 문자열 비교다. 롤백에 쓰는 직전 SSM `IMAGE_TAG`와 원격 스크립트에 넣는 태그는 ECR 태그 문자 집합(영문, 숫자, 점, 밑줄, 하이픈, 128자 이하)으로 한 번 더 검사한다. 비우면 위 승격 규칙이다. **롤백 = 이전 SHA를 `image_tag`에 넣는 것**(같은 절차, 재빌드 없음) |
+| 수동 실행 `build` | 고른 브랜치의 현재 커밋으로 Dev 푸시와 같은 build와 verify를 돈다. `image_tag`는 비운다. environment `build`의 branch policy가 Dev라 다른 브랜치에서는 역할을 맡지 못한다. Dev 푸시의 검증이 러너 사정으로 실패했을 때는 그 실행의 재실행(Re-run)이 더 간단하다 |
 
 ### 반영 순서
 
@@ -90,22 +92,39 @@ scripts/publish-share-assets.sh staging     # 또는 prod
 
 세 곳에 남는다. 실행 요약 표(환경, 반영 태그, 출처, 직전 태그, backend 태스크 정의 리비전), GitHub environment의 deployments 목록, 그리고 SSM `IMAGE_TAG` 자체다. backend는 `aws ecs describe-services --cluster accentury-{env} --services backend --query 'services[0].taskDefinition'`의 리비전이 가리키는 image, ai 호스트는 `grep IMAGE_TAG /run/accentury/compose.env`로 확인한다.
 
-### verified 표시와 스모크
+### 러너 검증과 verified 표시 (KAN-376)
 
-staging 반영과 스모크가 모두 통과하면 같은 이미지에 ECR 태그 `verified-<sha>`를 하나 더 붙인다(IMMUTABLE은 기존 태그 덮어쓰기만 막는다). prod는 수동 입력이든 자동 승격이든 이 표시가 있는 SHA만 받으므로, 빌드는 됐지만 staging에서 실패한 이미지는 prod에 갈 수 없다. 표시는 prod 역할의 ECR 조회 권한만으로 확인되므로 환경 간 SSM 교차 읽기가 없다.
+Dev 푸시의 `verify` job이 방금 ECR에 올린 두 이미지를 다시 받아 GitHub 러너(ubuntu-latest, 공개 레포 표준 러너 4 vCPU, 16GB) 안에서 두 가지를 본다. 둘 다 통과하면 같은 이미지에 ECR 태그 `verified-<sha>`를 하나 더 붙인다(IMMUTABLE은 기존 태그 덮어쓰기만 막는다). prod는 수동 입력이든 자동 승격이든 이 표시가 있는 SHA만 받으므로, 빌드는 됐지만 검증에서 실패한 이미지는 prod에 갈 수 없다. 표시는 prod 배포 역할의 ECR 조회 권한만으로 확인된다.
 
-테스트는 파이프라인에서 다시 돌리지 않는다. PR의 `backend-test`, `ai-test` required check가 게이트다. E2E 스모크는 두 환경 모두 반영 직후 같은 job에서 `scripts/e2e_smoke.py`를 직접 부르고, 관리자 토큰은 그 환경 SSM에서 읽어 합성 트래픽으로 표시한다. `e2e-smoke.yml`의 `workflow_call`을 쓰지 않는 이유는 토큰을 job output으로 넘기면 GitHub이 마스킹된 값이라며 output을 버리기 때문이다. `e2e-smoke.yml`의 `workflow_dispatch`는 승격과 무관한 수동 재실행용으로 남아 있다.
+| 검증 | 하는 일 | 스크립트 |
+| --- | --- | --- |
+| compose 풀스택 스모크 | 올린 backend 이미지와 가짜 엔진 AI, PostgreSQL 16, Redis 7을 루트 `docker-compose.yml`로 띄우고 `scripts/e2e_smoke.py`를 돌린다. Flyway와 Hibernate validate, Redis, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지를 본다 | `scripts/compose-smoke.sh` (`BACKEND_IMAGE`를 주면 `scripts/compose-smoke.backend-image.yml` 오버레이로 그 이미지를 쓴다) |
+| 실모델 ai 기동 | 올린 ai 이미지를 운영과 같은 메모리 상한 3GiB(swap 없음)와 내부 호출 토큰 필수로 띄워 워밍업을 마치고 `/internal/v0/health`가 200 UP이 될 때까지 기다린다(최대 600초). 걸린 시간, 그때 메모리, 최대 메모리(cgroup `memory.peak`)를 실행 요약에 남긴다 | `scripts/ai-image-check.sh` |
 
-**스모크 실패는 실행을 실패로 만들지만 반영을 되돌리지는 않는다**(두 환경 같음). 스모크가 보는 것은 이미지가 아니라 전 구간이라, 원인이 이미지가 아닐 수 있다. 되돌리려면 수동 실행에 직전 SHA를 넣는다. staging에서는 스모크까지 통과해야 `verified-<sha>`가 붙고, prod에서는 붙일 표시가 없어 그 스텝이 skipped다.
+PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke` job이 backend와 가짜 AI를 소스에서 빌드해 `scripts/compose-smoke.sh`를 부른다. AWS 자격 증명이 필요 없어 Dependabot PR에서도 돌고, Dev 룰셋의 required check다. 병합 전에는 소스로, 병합 뒤에는 올린 이미지로 같은 시나리오를 두 번 보는 셈이다.
+
+러너 검증이 못 보는 것이다. 이 항목들은 prod 반영에서 처음 드러나고, 방어선은 prod 승인, 자동 롤백, prod 스모크다.
+
+| 못 보는 것 | 비고 |
+| --- | --- |
+| 실제 IAM 권한, SSM 값, ElastiCache TLS와 인증 | backend는 필수 설정이 빠지면 기동을 거부하고(`DeploymentConfigGuard`) 반영이 자동 롤백된다 |
+| CloudFront와 WAF 동작 | prod 스모크가 WAF 예외 경로 하나를 확인한다 |
+| AI 호스트 부팅 스크립트와 EC2 위의 compose | 반영은 한 대씩 reload하고 docker healthcheck와 대상 그룹 healthy를 기다린다 |
+| 실모델 채점 정확도 | 러너는 기동과 워밍업까지만 본다. 계약 스위트 자동 실행은 KAN-380에서 한다 |
+
+테스트는 파이프라인에서 다시 돌리지 않는다. PR의 `backend-test`, `ai-test`, `compose-smoke`가 게이트다. prod E2E 스모크는 반영 직후 같은 job에서 `scripts/e2e_smoke.py`를 직접 부르고, 관리자 토큰은 prod SSM에서 읽어 합성 트래픽으로 표시한다. `e2e-smoke.yml`의 `workflow_call`을 쓰지 않는 이유는 토큰을 job output으로 넘기면 GitHub이 마스킹된 값이라며 output을 버리기 때문이다. `e2e-smoke.yml`의 `workflow_dispatch`는 승격과 무관한 수동 재실행용으로 남아 있다.
+
+**prod 스모크 실패는 실행을 실패로 만들지만 반영을 되돌리지는 않는다.** 스모크가 보는 것은 이미지가 아니라 전 구간이라, 원인이 이미지가 아닐 수 있다. 되돌리려면 수동 실행에 직전 SHA를 넣는다.
 
 ### 권한
 
-`infra/modules/deploy`의 `image-deploy` 정책이다.
+`infra/modules/deploy`의 두 정책이다. 빌드 역할 `accentury-prod-github-build`(정책 `image-build`, environment `build`)와 prod 배포 역할 `accentury-prod-github-deploy`(정책 `image-deploy`, environment `prod`)다.
 
-- staging 역할만 ECR push를 갖고(`ci_image_push`, 환경 간 tfvars 차이) prod 역할은 조회뿐이다.
+- 빌드 역할은 ECR 세 리포지토리(`backend`, `ai`, `ai-model`) 읽기와 배포용 두 리포지토리 push(verified 태그 포함)만 갖는다. SSM, Run Command, ECS 권한이 없어 어느 환경에도 반영할 수 없다.
+- prod 배포 역할은 ECR을 조회만 한다(`ci_image_push = false`). prod로 가는 이미지는 언제나 빌드 역할이 만들고 러너 검증을 거친 것이다.
 - Run Command는 자기 환경 이름이 붙은 ai 호스트(`accentury-{env}-ai`)에만 보낼 수 있다. ASG 프로세스 정지와 재개도 이 환경 ai ASG 하나로 좁혀져 있다.
 - ECS는 이 환경의 backend 서비스 ARN에만 `UpdateService`, `DescribeServices`를 할 수 있고, `ListTasks`, `DescribeTasks`는 이 환경 클러스터 조건으로 좁힌다.
-- `RegisterTaskDefinition`은 이 환경 태스크 정의 패밀리 ARN(`accentury-{env}-backend`와 그 리비전)으로 좁힌다. `DescribeTaskDefinition`, `DeregisterTaskDefinition`, `ListTaskDefinitions`는 AWS가 리소스 수준 권한을 지원하지 않아 `*`다. 그래서 staging 역할이 prod 패밀리의 리비전을 deregister할 수 있는 표면이 남는데(등록은 못 한다), 삭제가 아니라 INACTIVE 전환이고 도는 서비스에는 영향이 없어 수용한다.
+- `RegisterTaskDefinition`은 이 환경 태스크 정의 패밀리 ARN(`accentury-{env}-backend`와 그 리비전)으로 좁힌다. `DescribeTaskDefinition`, `DeregisterTaskDefinition`, `ListTaskDefinitions`는 AWS가 리소스 수준 권한을 지원하지 않아 `*`다. 같은 계정에 배포 역할이 여럿이면 서로의 패밀리 리비전을 deregister할 수 있는 표면이 남는데(등록은 못 한다), 삭제가 아니라 INACTIVE 전환이고 도는 서비스에는 영향이 없어 수용한다. 2026-12 계정 이전 뒤로는 prod 배포 역할 하나뿐이다.
 - 리비전 등록에 필요한 `iam:PassRole`은 이 환경의 실행 역할과 태스크 역할 둘에 `iam:PassedToService = ecs-tasks.amazonaws.com` 조건으로 한정한다.
 
 ## 실모델 베이스 이미지 push (KAN-173)
@@ -148,4 +167,4 @@ docker image inspect "${REGISTRY}/accentury/ai-model:${MODEL_HASH}" \
 
 ### 이미지 크기와 ECR 상한
 
-실모델 `accentury/ai` 이미지는 약 7GB다(2026-09-10 staging 실측 7.02GB, 모델 베이스 4.12GB 위. `infra/envs/*/terraform.tfvars`의 루트 볼륨 주석). 같은 리포지토리 안에서 베이스 레이어는 한 번만 저장되므로 SHA 태그마다 늘어나는 것은 앱 레이어뿐이지만, 라이프사이클 상한 50개는 수백 MB짜리 backend 이미지 기준으로 정한 값이다. 태그가 몇 개 쌓인 뒤 ECR 콘솔의 리포지토리 크기로 실측하고, 필요하면 `infra/bootstrap/ecr.tf`에서 `accentury/ai`만 낮춘다(KAN-173 후속).
+ECR이 보여 주는 압축 크기로 `accentury/ai:3863765`가 약 1.8GB(모델 베이스 `ai-model:7860a53` 약 1.7GB 위), `accentury/backend:3863765`가 약 0.2GB다(2026-12-13 새 계정 ECR 조회). 같은 리포지토리 안에서 베이스 레이어는 한 번만 저장되므로 SHA 태그마다 늘어나는 것은 앱 레이어뿐이다. 보관 개수는 backend와 ai 모두 최근 10개다(2026-12 비용 절감, KAN-372, `infra/bootstrap/ecr.tf`). `verified-<sha>`는 같은 이미지에 붙는 태그라 개수에 더해지지 않는다. 수동 실행으로 되돌릴 수 있는 범위도 이 10개다.

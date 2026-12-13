@@ -1,11 +1,13 @@
-# BE, AI 이미지 배포 파이프라인 (KAN-128, backend Fargate 전환 KAN-165)
+# BE, AI 이미지 배포 파이프라인 (KAN-128, backend Fargate 전환 KAN-165, staging 없는 승격 KAN-376)
 #
-# 승격 모델 (2026-08-17 확정): 이미지는 한 번만 빌드하고 staging에서 검증된 바로 그 SHA를 prod로
-# 올린다. prod에서 재빌드하면 staging 검증이 무의미해진다.
+# 승격 모델: 이미지는 Dev 푸시에서 한 번만 빌드하고, 러너 검증을 통과한 바로 그 SHA를 prod로 올린다.
+# prod에서 재빌드하면 검증이 무의미해진다. 2026-08-17부터 검증은 staging 반영과 스모크였고, staging을 없앤 뒤
+# (KAN-372) GitHub 러너 안으로 옮겼다 (KAN-376).
 #
-#   Dev 푸시     -> build(현재 커밋 SHA로 두 이미지를 ECR에 push) -> deploy(staging, ai 호스트 -> backend 서비스) -> smoke -> verified 태그
+#   Dev 푸시     -> build(현재 커밋 SHA로 두 이미지를 ECR에 push) -> verify(러너에서 compose 풀스택 스모크 + 실모델 ai 기동) -> verified 태그
 #   Release 푸시 -> deploy(prod): 재빌드 없이 Dev 이력에서 ECR에 실재하는 최신 SHA를 승격 -> smoke
-#   수동 실행    -> environment와 image_tag(커밋 SHA hex, 보통 7자리)를 고른다. 롤백 = 이전 SHA를 image_tag에 넣고 같은 절차
+#   수동 실행    -> environment를 고른다. prod는 image_tag(커밋 SHA hex, 보통 7자리)를 반영한다. 롤백 = 이전 SHA를
+#                  image_tag에 넣고 같은 절차. build는 고른 브랜치의 현재 커밋을 빌드하고 검증한다(Dev만 된다).
 #
 # 반영은 두 갈래다 (KAN-165). 먼저 SSM /accentury/{env}/IMAGE_TAG를 새 SHA로 바꾼다 - ai 호스트가 읽고,
 # Terraform이 backend 태스크 정의의 image로 읽는 정본이다 (infra/modules/fargate).
@@ -22,16 +24,18 @@
 # 리비전은 deregister한다 - Terraform이 패밀리의 최신 ACTIVE 리비전을 읽으므로(track_latest) 남겨 두면
 # plan에 drift로 나온다.
 #
-# staging 검증 표시 (Codex P1 반영): staging 반영과 E2E 스모크가 모두 통과한 SHA에만 ECR에서 같은
-# 이미지에 verified-<sha> 태그를 하나 더 붙인다 (IMMUTABLE은 기존 태그 덮어쓰기만 막고 새 태그 추가는
-# 허용). prod는 verified 태그가 있는 SHA만 고른다 - 빌드만 되고 staging에서 실패한 이미지는 승격되지
-# 않는다. 이 표시는 환경 간 SSM 교차 읽기 없이 prod 역할의 ECR 조회 권한만으로 확인된다.
+# 검증 표시 (Codex P1 반영, KAN-376): verify job의 두 검증이 모두 통과한 SHA에만 ECR에서 같은 이미지에
+# verified-<sha> 태그를 하나 더 붙인다 (IMMUTABLE은 기존 태그 덮어쓰기만 막고 새 태그 추가는 허용). prod는
+# verified 태그가 있는 SHA만 고른다 - 빌드만 되고 검증에서 실패한 이미지는 승격되지 않는다. 이 표시는 prod
+# 역할의 ECR 조회 권한만으로 확인된다. 러너 검증이 못 보는 것(실제 IAM 권한과 SSM 값, ElastiCache TLS와 인증,
+# CloudFront와 WAF, AI 호스트 부팅)은 prod 반영에서 처음 드러나고, 방어선은 prod 승인, 자동 롤백, prod
+# 스모크다 (docs/ops/deploy.md "러너 검증").
 #
-# 자격 증명은 GitHub OIDC 환경별 역할(infra/modules/deploy). staging 역할만 ECR push 권한이 있고
-# prod 역할은 조회뿐이다 - prod로 가는 이미지는 언제나 staging을 거친 것이어야 하기 때문이다.
-# 테스트는 여기서 다시 돌리지 않는다: PR의 backend-test, ai-test required check가 게이트다.
+# 자격 증명은 GitHub OIDC 역할(infra/modules/deploy). 빌드 역할(environment build, Dev만)은 ECR 읽기와 push만
+# 갖고, prod 배포 역할은 반영 권한과 ECR 조회만 갖는다 - prod로 가는 이미지는 언제나 러너 검증을 거친 것이어야
+# 하기 때문이다. 테스트는 여기서 다시 돌리지 않는다: PR의 backend-test, ai-test, compose-smoke가 게이트다.
 # prod 승인 게이트는 GitHub environment prod의 required reviewers로 건다 (docs/ops/github.md "prod 승인 게이트 (KAN-128)").
-# 환경 철거 중(DEPLOY_PAUSED=true)이면 web-deploy.yml과 같이 건너뛴다.
+# prod 환경 철거 중(DEPLOY_PAUSED=true)이면 deploy job이 반영을 건너뛴다.
 
 name: Image Deploy
 
@@ -43,23 +47,29 @@ on:
       - 'ai/**'
       - 'scripts/push-images.sh'
       - 'scripts/e2e_smoke.py'
+      # 러너 검증의 재료 (KAN-376). 검증 방법이 바뀌면 그 방법으로 한 번 더 검증받아야 승격된다.
+      - 'scripts/compose-smoke.sh'
+      - 'scripts/compose-smoke.backend-image.yml'
+      - 'scripts/ai-image-check.sh'
+      - 'docker-compose.yml'
       - '.github/workflows/deploy.yml'
   workflow_dispatch:
     inputs:
       environment:
-        description: 대상 환경
+        description: 대상. build는 고른 브랜치(Dev)의 현재 커밋을 빌드하고 러너에서 검증한다. prod는 반영이다.
         required: true
         type: choice
-        options: [staging, prod]
-        default: staging
+        options: [build, prod]
+        default: build
       image_tag:
-        description: 반영할 이미지 태그 (커밋 SHA hex 7자에서 40자, 보통 7자리, 예 2e17688). 다른 형식은 실패한다. 비우면 staging은 현재 커밋을 빌드, prod는 Dev 이력의 최신 빌드를 승격. 롤백은 이전 SHA.
+        description: prod에 반영할 이미지 태그 (커밋 SHA hex 7자에서 40자, 보통 7자리, 예 2e17688). 다른 형식은 실패한다. 비우면 Dev 이력의 최신 빌드를 승격. 롤백은 이전 SHA. build에서는 비운다.
         required: false
         type: string
         default: ''
 
 concurrency:
-  group: image-deploy-${{ inputs.environment || (github.ref_name == 'Release' && 'prod' || 'staging') }}
+  # 빌드(Dev 푸시, 수동 build)와 prod 반영은 서로 기다리지 않는다. 같은 갈래끼리만 차례로 돈다.
+  group: image-deploy-${{ ((github.event_name == 'push' && github.ref_name == 'Dev') || inputs.environment == 'build') && 'build' || 'prod' }}
   cancel-in-progress: false
 
 permissions:
@@ -70,43 +80,42 @@ env:
   AWS_REGION: ap-northeast-2
 
 jobs:
-  # ---- 빌드: Dev 푸시나 image_tag 없는 staging 수동 실행에서만 ----
+  # ---- 빌드: Dev 푸시와 수동 build에서만 ----
   build:
     if: >-
       (github.event_name == 'push' && github.ref_name == 'Dev') ||
-      (github.event_name == 'workflow_dispatch' && inputs.environment == 'staging' && inputs.image_tag == '')
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'build')
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: staging
+    # 빌드 전용 environment (KAN-376). 빌드 역할(ECR 읽기와 push만)의 신뢰 정책이 이 이름에 묶여 있고, 어느 브랜치가
+    # 쓸 수 있는지는 deployment branch policy(Dev)가 정한다. prod environment는 승인 게이트가 있어 쓰지 않는다.
+    environment: build
     outputs:
       image_tag: ${{ steps.tag.outputs.image_tag }}
-      paused: ${{ steps.gate.outputs.paused }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: 환경 철거 상태 확인
-        id: gate
+      # build는 현재 커밋만 다룬다. 태그를 넣었다면 이미 있는 SHA를 반영하려던 것이라 prod를 고른 실수다.
+      - name: 수동 입력 확인
+        if: github.event_name == 'workflow_dispatch'
         env:
-          DEPLOY_PAUSED: ${{ vars.DEPLOY_PAUSED }}
+          INPUT_TAG: ${{ inputs.image_tag }}
         run: |
-          if [ "$DEPLOY_PAUSED" = "true" ]; then
-            echo "::notice title=배포 건너뜀::staging이 철거된 상태(DEPLOY_PAUSED=true)라 빌드와 배포를 건너뜁니다."
-            echo "paused=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "paused=false" >> "$GITHUB_OUTPUT"
+          if [ -n "$INPUT_TAG" ]; then
+            echo "::error::build는 현재 커밋을 빌드합니다. image_tag는 비워 두세요. 이미 있는 SHA를 반영하려면 environment를 prod로 고릅니다." >&2
+            exit 1
           fi
 
       - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
-        if: steps.gate.outputs.paused != 'true'
         with:
-          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
       # 태그는 commit SHA 7자리다 (scripts/push-images.sh가 정본, 앞자리가 겹치면 git이 더 길게 낸다). 재실행으로 같은 SHA를 다시
-      # 만나면 IMMUTABLE 리포지토리가 push를 거부하므로, 두 이미지가 이미 있으면 빌드를 건너뛴다.
+      # 만나면 IMMUTABLE 리포지토리가 push를 거부하므로, 두 이미지가 이미 있으면 빌드를 건너뛴다. 그때도 tag를 내보내
+      # verify가 그 이미지를 다시 검증한다 (검증 실패 뒤 재실행이 이 경로다).
       - name: 이미지 빌드와 ECR push
         id: tag
-        if: steps.gate.outputs.paused != 'true'
         run: |
           sha=$(git rev-parse --short=7 HEAD)
           echo "image_tag=$sha" >> "$GITHUB_OUTPUT"
@@ -126,22 +135,103 @@ jobs:
           fi
           scripts/push-images.sh
 
-  # ---- 반영: SSM IMAGE_TAG 갱신 + ai 호스트 reload + backend update-service, 실패 시 자동 롤백 ----
-  deploy:
+  # ---- 러너 검증: 방금 올린 두 이미지 (KAN-376) ----
+  # staging 반영과 스모크가 하던 "배포 구성으로 떠서 도는가"를 러너 안에서 본다. 둘 다 ECR에서 다시 받은 바로 그
+  # 이미지로 돈다 - 그래야 verified 태그가 검증한 이미지를 가리킨다.
+  #   1. compose 풀스택 스모크: 올린 backend 이미지 + 가짜 엔진 AI + PostgreSQL + Redis로 scripts/e2e_smoke.py.
+  #      PR의 compose-smoke와 같은 스크립트(scripts/compose-smoke.sh)이고, 그쪽은 소스에서 빌드한 이미지로 돈다.
+  #   2. 실모델 ai 이미지 기동: 운영 메모리 상한 3GiB에서 워밍업을 마치고 healthy가 되는지(scripts/ai-image-check.sh).
+  #      걸린 시간과 메모리를 실행 요약에 남긴다.
+  # 둘 중 하나라도 실패하면 verified 태그가 붙지 않고, 그 SHA는 prod로 승격되지 않는다.
+  verify:
     needs: [build]
-    # build가 skipped(Release 푸시, prod 수동, 태그 지정 수동)여도 돈다. build 실패나 철거 중이면 멈춘다.
+    runs-on: ubuntu-latest
+    # compose 빌드와 스모크 약 10분 + 실모델 이미지 pull과 워밍업 약 10분(healthy 대기 상한 600초) + 여유.
+    timeout-minutes: 45
+    environment: build
+    env:
+      IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: ECR 로그인
+        id: ecr
+        run: |
+          if [ -z "$IMAGE_TAG" ]; then
+            echo "::error::build job이 이미지 태그를 내보내지 않았습니다." >&2
+            exit 1
+          fi
+          registry="$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com"
+          aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$registry" >/dev/null
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+
+      - name: compose 풀스택 스모크 (올린 backend + 가짜 엔진 AI)
+        env:
+          BACKEND_IMAGE: ${{ steps.ecr.outputs.registry }}/accentury/backend:${{ needs.build.outputs.image_tag }}
+        run: |
+          docker pull -q "$BACKEND_IMAGE"
+          scripts/compose-smoke.sh
+
+      # 실모델 ai 이미지는 압축 약 1.8GB이고 풀면 몇 배가 된다. 표준 러너의 보장 디스크는 14GB라, 스모크가 남긴
+      # 이미지를 지우고도 모자라면 이 job이 쓰지 않는 러너 기본 도구를 지운다(러너는 job마다 새 VM이다).
+      - name: 디스크 비우기
+        run: |
+          docker system prune -af --volumes >/dev/null
+          avail=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
+          echo "남은 디스크 ${avail}GiB"
+          if [ "$avail" -lt 15 ]; then
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            echo "러너 기본 도구를 지운 뒤 $(df --output=avail -BG / | tail -1 | tr -dc 0-9)GiB"
+          fi
+
+      - name: 실모델 ai 이미지 기동 (운영 메모리 상한 3GiB)
+        env:
+          AI_IMAGE: ${{ steps.ecr.outputs.registry }}/accentury/ai:${{ needs.build.outputs.image_tag }}
+        run: |
+          docker pull -q "$AI_IMAGE"
+          scripts/ai-image-check.sh "$AI_IMAGE"
+
+      # 두 검증을 모두 통과한 SHA에만 붙인다. prod 승격이 이 표시를 요구한다. 같은 매니페스트에 태그를 하나 더
+      # 붙이는 것이라 IMMUTABLE 리포지토리에서도 허용된다. 재실행으로 이미 있으면 그대로 둔다.
+      - name: 검증 표시 (ECR verified 태그)
+        run: |
+          for repo in accentury/backend accentury/ai; do
+            if aws ecr describe-images --repository-name "$repo" --image-ids imageTag="verified-$IMAGE_TAG" >/dev/null 2>&1; then
+              echo "$repo: verified-$IMAGE_TAG 이미 있음"; continue
+            fi
+            manifest=$(aws ecr batch-get-image --repository-name "$repo" --image-ids imageTag="$IMAGE_TAG" \
+              --query 'images[0].imageManifest' --output text)
+            media=$(aws ecr batch-get-image --repository-name "$repo" --image-ids imageTag="$IMAGE_TAG" \
+              --query 'images[0].imageManifestMediaType' --output text)
+            aws ecr put-image --repository-name "$repo" --image-tag "verified-$IMAGE_TAG" \
+              --image-manifest "$manifest" --image-manifest-media-type "$media" >/dev/null
+            echo "$repo: verified-$IMAGE_TAG 표시"
+          done
+          {
+            echo "| 검증한 태그 | 결과 |"; echo "| --- | --- |"; echo "| $IMAGE_TAG | verified-$IMAGE_TAG 표시 |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---- 반영(prod): SSM IMAGE_TAG 갱신 + ai 호스트 reload + backend update-service, 실패 시 자동 롤백 ----
+  deploy:
+    # Release 푸시와 수동 prod에서만 돈다. Dev 푸시는 빌드와 검증까지다 (KAN-376).
     if: >-
-      !cancelled() && needs.build.result != 'failure' && needs.build.outputs.paused != 'true'
+      (github.event_name == 'push' && github.ref_name == 'Release') ||
+      (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod')
     runs-on: ubuntu-latest
     # 반영 최대 (ai 26분 + backend 20분) + 롤백 최대 (backend 10분 + ai 26분) + 스모크.
     # ai가 늘어난 것은 실모델 이미지의 pull과 가중치 적재 때문이다 (KAN-22).
     timeout-minutes: 110
-    environment: ${{ inputs.environment || (github.ref_name == 'Release' && 'prod' || 'staging') }}
+    environment: prod
     env:
-      TARGET_ENV: ${{ inputs.environment || (github.ref_name == 'Release' && 'prod' || 'staging') }}
-      SSM_PREFIX: /accentury/${{ inputs.environment || (github.ref_name == 'Release' && 'prod' || 'staging') }}
+      TARGET_ENV: prod
+      SSM_PREFIX: /accentury/prod
       # backend ECS 서비스 (infra/modules/fargate). 이름은 환경 이름에서 결정되므로 GitHub 변수가 아니다.
-      ECS_CLUSTER: accentury-${{ inputs.environment || (github.ref_name == 'Release' && 'prod' || 'staging') }}
+      ECS_CLUSTER: accentury-prod
       ECS_SERVICE: backend
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -201,9 +291,9 @@ jobs:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # 우선순위: 수동 입력 > 방금 빌드한 태그 > (Release) Dev 이력에서 가장 최근에 빌드된 SHA.
+      # 우선순위: 수동 입력 > (Release) Dev 이력에서 가장 최근에 빌드된 SHA.
       # 승격 규칙 (Codex 2차 P1 반영): 이력을 거슬러 처음 만나는 "빌드된 SHA"가 유일한 후보다. 그 SHA에
-      # verified 표시가 없으면(staging 반영이나 스모크 실패) 더 오래된 verified SHA로 건너뛰지 않고 실패한다 -
+      # verified 표시가 없으면(러너 검증 실패) 더 오래된 verified SHA로 건너뛰지 않고 실패한다 -
       # 건너뛰면 Release에 든 서버 변경이 prod에서 조용히 빠진 채 성공으로 보인다. ECR 태그 목록은 한 번만
       # 받아 로컬에서 대조하므로 이력 길이에 API 호출이 비례하지 않는다 (Codex 2차 P2).
       - name: 반영할 태그 결정
@@ -211,7 +301,6 @@ jobs:
         if: steps.gate.outputs.paused != 'true'
         env:
           INPUT_TAG: ${{ inputs.image_tag }}
-          BUILT_TAG: ${{ needs.build.outputs.image_tag }}
         run: |
           # INPUT_TAG의 형식은 "수동 입력 형식 확인" 단계가 자격 증명보다 먼저 검사했다 (KAN-307).
           tags_backend=$(aws ecr describe-images --repository-name accentury/backend --query 'imageDetails[].imageTags[]' --output text | tr '\t' '\n')
@@ -222,8 +311,6 @@ jobs:
           tag=""
           if [ -n "$INPUT_TAG" ]; then
             tag="$INPUT_TAG"; how="수동 입력"
-          elif [ -n "$BUILT_TAG" ]; then
-            tag="$BUILT_TAG"; how="이번 실행에서 빌드"
           else
             # merge commit이면 2번째 부모(Dev 끝)부터, 아니면 HEAD부터 거슬러 올라간다. Dev는 rebase만
             # 허용돼 선형이다. 상한 2000은 ECR 보존 50개보다 훨씬 넉넉한 안전장치일 뿐이다.
@@ -233,7 +320,7 @@ jobs:
               if in_ecr "$short"; then tag="$short"; how="Dev 이력의 최신 빌드 ($base 기준)"; break; fi
             done
             if [ -z "$tag" ]; then
-              echo "::error::이력에서 ECR 이미지가 있는 SHA를 찾지 못했습니다. Dev 배포가 먼저 성공해야 합니다." >&2
+              echo "::error::이력에서 ECR 이미지가 있는 SHA를 찾지 못했습니다. Dev 푸시의 빌드가 먼저 성공해야 합니다." >&2
               exit 1
             fi
           fi
@@ -241,8 +328,8 @@ jobs:
             echo "::error::ECR에 $tag 이미지가 (두 리포지토리 모두) 없습니다." >&2
             exit 1
           fi
-          if [ "$TARGET_ENV" = prod ] && ! verified "$tag"; then
-            echo "::error::$tag 에 verified 태그가 없습니다 - staging 반영이나 E2E 스모크를 통과하지 못한 빌드입니다. staging에서 먼저 성공시키거나, 의도한 롤백이면 verified가 있는 이전 SHA를 image_tag로 지정하세요." >&2
+          if ! verified "$tag"; then
+            echo "::error::$tag 에 verified 태그가 없습니다 - 러너 검증(Dev 푸시의 verify job)을 통과하지 못한 빌드입니다. 그 실행을 다시 돌리거나 고친 커밋으로 검증을 통과시키고, 의도한 롤백이면 verified가 있는 이전 SHA를 image_tag로 지정하세요." >&2
             exit 1
           fi
           echo "image_tag=$tag" >> "$GITHUB_OUTPUT"
@@ -307,7 +394,7 @@ jobs:
           EXPECTED_TAG=__EXPECTED_TAG__
           # SSM Parameter Store 읽기는 최종 일관성이라 put 직후 reload가 옛 태그를 읽을 수 있다. 기동
           # 스크립트가 실제로 어떤 태그를 썼는지 compose.env로 대조하고, 다르면 잠시 뒤 다시 reload한다
-          # (Codex 3차 P1). 대조 없이 healthy만 보면 옛 이미지를 검증하고 새 태그에 verified를 붙이게 된다.
+          # (Codex 3차 P1). 대조 없이 healthy만 보면 옛 이미지가 뜬 채로 새 태그가 반영된 것으로 기록된다.
           current=""
           for attempt in 1 2 3; do
             if systemctl is-active --quiet accentury; then
@@ -607,7 +694,7 @@ jobs:
             done
             image=$(jq -r '.containerDefinitions[] | select(.name == "backend") | .image' td.json)
             # 컨테이너 이름이 바뀌면 select가 빈 값을 내고, 그대로 진행하면 이미지 교체 없는 리비전이 등록돼 옛
-            # 이미지가 스모크를 통과하고 verified 표시까지 받는다 - 조용히 성공하는 최악이라 여기서 세운다 (리뷰 반영).
+            # 이미지가 스모크를 통과해 새 태그가 반영된 것으로 기록된다 - 조용히 성공하는 최악이라 여기서 세운다 (리뷰 반영).
             if [ -z "$image" ]; then
               echo "태스크 정의 $current 에서 backend 컨테이너를 찾지 못했습니다 - 멈춥니다."; return 1
             fi
@@ -784,8 +871,7 @@ jobs:
           HOW: ${{ steps.resolve.outputs.how }}
           PREVIOUS_TAG: ${{ steps.prev.outputs.previous_tag }}
         run: |
-          # 배포는 이미 성공했다 - 요약용 조회의 일시 오류가 step을 실패시켜 스모크와 verified 표시를 건너뛰게
-          # 하면 안 된다 (리뷰 반영).
+          # 배포는 이미 성공했다 - 요약용 조회의 일시 오류가 step을 실패시켜 스모크를 건너뛰게 하면 안 된다 (리뷰 반영).
           td=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" --query 'services[0].taskDefinition' --output text 2>/dev/null || echo unknown)
           {
             echo "| 환경 | 반영 태그 | 출처 | 직전 태그 | backend 태스크 정의 | 워크플로 커밋 |"
@@ -796,7 +882,7 @@ jobs:
       # 배포 COMPLETED와 CloudFront 경유 응답 사이에는 간극이 있을 수 있고(옛 태스크 등록 해제 30초, 첫 배포나
       # 오래 unhealthy였던 뒤), 그동안 CloudFront 경유 요청이 502/503을 낸다. 스모크는 첫 응답의 게이트웨이
       # 오류를 재시도하지 않으므로 공개 경로가 백엔드 응답(404 JSON도 응답이다)을 돌려줄 때까지 기다린다
-      # (Codex 4차 P2). 두 환경 모두 - prod도 "대상까지 살아났다"가 반영 완료의 기준이다.
+      # (Codex 4차 P2). "대상까지 살아났다"가 반영 완료의 기준이다.
       - name: 공개 경로 준비 대기 (ALB 대상 healthy)
         if: steps.gate.outputs.paused != 'true'
         env:
@@ -813,16 +899,14 @@ jobs:
           echo "::error::6분 안에 $APP_DOMAIN 이 백엔드 응답을 돌려주지 않았습니다. 배포는 COMPLETED이므로 ALB 대상 그룹 상태와 보안 그룹 사슬을 확인하세요." >&2
           exit 1
 
-      # 두 환경 모두 반영 직후 같은 job에서 E2E 스모크를 돌린다 (KAN-138, prod는 KAN-217부터). 관리자 토큰은
-      # 대상 환경 SSM에서 읽어 합성 트래픽으로 표시한다 - 저장소 시크릿 하나로 두 환경 토큰을 못 담던
-      # 문제(docs/wiki/infra-history.md의 KAN-171 항목)가 여기서 해소되고, 두 환경 역할 모두 그 파라미터의 GetParameter 권한이 있다
-      # (infra/modules/deploy ReadAdminToken). e2e-smoke.yml의 workflow_call을 쓰지 않는 이유: 토큰을 job
-      # output으로 넘기면 GitHub이 마스킹된 값이라며 output을 버린다. 그래서 같은 job 안에서 스크립트를 직접
-      # 부른다. e2e-smoke.yml의 workflow_dispatch는 승격과 무관한 재실행용으로 남는다.
+      # 반영 직후 같은 job에서 E2E 스모크를 돌린다 (KAN-138, prod는 KAN-217부터). 관리자 토큰은 prod SSM에서
+      # 읽어 합성 트래픽으로 표시한다 (infra/modules/deploy ReadAdminToken). e2e-smoke.yml의 workflow_call을 쓰지
+      # 않는 이유: 토큰을 job output으로 넘기면 GitHub이 마스킹된 값이라며 output을 버린다. 그래서 같은 job 안에서
+      # 스크립트를 직접 부른다. e2e-smoke.yml의 workflow_dispatch는 승격과 무관한 재실행용으로 남는다.
       #
-      # 스모크 실패는 이 실행을 실패로 만들지만 반영을 되돌리지는 않는다 (두 환경 같음). 스모크가 보는 것은
-      # 이미지가 아니라 전 구간(CloudFront, WAF, ALB, backend, AI, RDS)이라 원인이 이미지가 아닐 수 있다.
-      # 되돌리려면 수동 실행에 직전 SHA를 넣는다 (헤더의 롤백 절차).
+      # 스모크 실패는 이 실행을 실패로 만들지만 반영을 되돌리지는 않는다. 스모크가 보는 것은 이미지가 아니라
+      # 전 구간(CloudFront, WAF, ALB, backend, AI, RDS)이라 원인이 이미지가 아닐 수 있다. 되돌리려면 수동 실행에
+      # 직전 SHA를 넣는다 (헤더의 롤백 절차). 러너 검증이 못 보는 실모델 채점과 실제 설정 값은 여기서 처음 드러난다.
       - name: E2E 스모크 (${{ env.TARGET_ENV }})
         if: steps.gate.outputs.paused != 'true'
         env:
@@ -831,24 +915,3 @@ jobs:
           token=$(aws ssm get-parameter --name "$SSM_PREFIX/ACCENTURY_ADMIN_TOKEN" --with-decryption --query Parameter.Value --output text)
           echo "::add-mask::$token"
           python3 scripts/e2e_smoke.py --base-url "https://$APP_DOMAIN" --synthetic-key "$token"
-
-      # 반영과 스모크를 모두 통과한 SHA에만 verified 태그를 붙인다. prod 승격이 이 표시를 요구한다.
-      # 같은 매니페스트에 태그를 하나 더 붙이는 것이라 IMMUTABLE 리포지토리에서도 허용된다. 재실행으로
-      # 이미 있으면 그대로 둔다.
-      - name: staging 검증 표시 (ECR verified 태그)
-        if: steps.gate.outputs.paused != 'true' && env.TARGET_ENV == 'staging'
-        env:
-          IMAGE_TAG: ${{ steps.resolve.outputs.image_tag }}
-        run: |
-          for repo in accentury/backend accentury/ai; do
-            if aws ecr describe-images --repository-name "$repo" --image-ids imageTag="verified-$IMAGE_TAG" >/dev/null 2>&1; then
-              echo "$repo: verified-$IMAGE_TAG 이미 있음"; continue
-            fi
-            manifest=$(aws ecr batch-get-image --repository-name "$repo" --image-ids imageTag="$IMAGE_TAG" \
-              --query 'images[0].imageManifest' --output text)
-            media=$(aws ecr batch-get-image --repository-name "$repo" --image-ids imageTag="$IMAGE_TAG" \
-              --query 'images[0].imageManifestMediaType' --output text)
-            aws ecr put-image --repository-name "$repo" --image-tag "verified-$IMAGE_TAG" \
-              --image-manifest "$manifest" --image-manifest-media-type "$media" >/dev/null
-            echo "$repo: verified-$IMAGE_TAG 표시"
-          done

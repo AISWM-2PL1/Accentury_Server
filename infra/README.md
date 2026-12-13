@@ -153,14 +153,15 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   ├─ ECR accentury/backend, accentury/ai (commit SHA 태그)
   └─ ECR accentury/ai-model (실모델 베이스 이미지, 모델 해시 태그, 사람이 push)
 
-배포 파이프라인 (GitHub Actions, OIDC, 환경별 역할 modules/deploy)
+배포 파이프라인 (GitHub Actions, OIDC, modules/deploy의 빌드 역할과 prod 배포 역할)
   이미지 deploy.yml
-    Dev 병합     → 이미지 빌드 → ECR push(SHA) → SSM IMAGE_TAG 갱신
+    Dev 병합     → 이미지 빌드 → ECR push(SHA)
+                   → 러너 검증(올린 backend + 가짜 AI compose 풀스택 스모크, 실모델 ai 3GiB 상한 기동) → verified 태그
+    Release 병합 → 재빌드 없이 Dev 이력의 최신 빌드 SHA(verified 필수) → (environment 승인) → SSM IMAGE_TAG 갱신
                    → ai 호스트 Run Command reload → healthy
                    → backend 태스크 정의 리비전 등록 → ecs update-service → rolloutState COMPLETED
-                   → 실패 시 역순 롤백(backend 직전 태스크 정의, ai 직전 SHA) → E2E 스모크 → verified 태그
-    Release 병합 → 재빌드 없이 Dev 이력의 최신 빌드 SHA(verified 필수) → (environment 승인) → prod 반영 → E2E 스모크
-    롤백         → 수동 실행에 이전 SHA 입력, 같은 절차
+                   → 실패 시 역순 롤백(backend 직전 태스크 정의, ai 직전 SHA) → E2E 스모크
+    롤백         → 수동 실행(prod)에 이전 SHA 입력, 같은 절차
   웹 번들은 Accentury_App의 web-deploy.yml이 S3 업로드 + CloudFront 무효화를 한다
 
 운영

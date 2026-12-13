@@ -97,6 +97,11 @@ output "github_web_deploy_role_arn" {
   description = "Accentury_App 레포의 GitHub environment 변수 AWS_WEB_DEPLOY_ROLE_ARN에 넣는다 (KAN-306, docs/ops/github.md 'environment 변수')"
 }
 
+output "github_build_role_arn" {
+  value       = module.deploy.github_build_role_arn
+  description = "Accentury_Server 레포의 GitHub environment build 변수 AWS_BUILD_ROLE_ARN에 넣는다 (KAN-376, docs/ops/github.md 'environment 변수')"
+}
+
 output "waf_log_group" {
   value       = module.waf.log_group_name
   description = "us-east-1의 WAF 로그 그룹 (KAN-149). Count 관찰과 차단 확인 쿼리는 docs/ops/waf-edge.md 'Count 관찰 후 Block 전환'."
