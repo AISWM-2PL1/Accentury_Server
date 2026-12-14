@@ -350,7 +350,7 @@ pytest                               # 계약 스위트는 전달본이 없으�
 
 ```bash
 ACCENTURY_AI_ANALYSIS_ENGINE=fake .venv/bin/uvicorn app.main:app --port 8000
-# 또는 루트에서 docker compose up -d --build  (DB + Redis + 가짜 AI + BE)
+# 또는 루트에서 docker compose up -d --build  (DB + 가짜 AI + BE)
 ```
 
 ## 의존성 잠금

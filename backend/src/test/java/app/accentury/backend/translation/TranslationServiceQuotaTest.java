@@ -25,8 +25,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * 번역과 일일 한도 칸의 짝 (KAN-266, 명세서 §3.18) - 성공만 칸을 쓰고, 그 밖의 끝은 잡은 칸을 돌려주며, 카운터 저장소
- * 장애는 LLM 없이 503이다. Redis 장애는 API 테스트로 만들기 어렵다 - Redis가 죽으면 로그인부터 503이라 Access 토큰을 받을
- * 수 없다. 호출 수 상한과 분당 제한은 KAN-322다.
+ * 장애는 LLM 없이 503이다. 카운터 저장소(DB) 장애는 API 테스트로 만들기 어렵다 - DB가 죽으면 로그인부터 실패해 Access
+ * 토큰을 받을 수 없다. 호출 수 상한과 분당 제한은 KAN-322다.
  */
 class TranslationServiceQuotaTest {
 

@@ -1,7 +1,6 @@
 package app.accentury.backend.translation;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.common.AccenturyProperties;
 import app.accentury.backend.feedback.SlackWebhookClient;
 import org.junit.jupiter.api.Test;
@@ -14,7 +13,6 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -48,13 +46,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 번역 결과 신고의 실행 가능한 명세 (KAN-343, 명세서 §3.22) - 실제 PostgreSQL과 Redis 위에서 가짜 IdP로 돈다.
+ * 번역 결과 신고의 실행 가능한 명세 (KAN-343, 명세서 §3.22) - 실제 PostgreSQL 위에서 가짜 IdP로 돈다.
  * <p>
  * 슬랙은 기록용 클라이언트로 바꿔 두어 네트워크에 나가지 않는다. 전송이 비동기라(후기와 같은 전용 실행기) 단언 전에
  * 기다린다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = {
         "accentury.auth.fake-idp=true",
         // 실제 채널의 URL이 아니라 형식만 흉내 낸 가짜다 - 값이 "있다"는 것만이 이 설정의 몫이다.

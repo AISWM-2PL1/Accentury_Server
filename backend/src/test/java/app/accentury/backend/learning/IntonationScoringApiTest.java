@@ -1,7 +1,6 @@
 package app.accentury.backend.learning;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.analysis.AiAnalysisClient;
 import app.accentury.backend.analysis.AnalysisDispatcher;
 import app.accentury.backend.analysis.AnalysisJobRepository;
@@ -14,7 +13,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -51,14 +49,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 억양 학습 채점 API의 실행 가능한 명세 (KAN-267, 명세서 §3.19) - 실제 PostgreSQL과 Redis 위에서 가짜 IdP로 돈다.
+ * 억양 학습 채점 API의 실행 가능한 명세 (KAN-267, 명세서 §3.19) - 실제 PostgreSQL 위에서 가짜 IdP로 돈다.
  * <p>
  * 전달 큐는 받아 적기만 하는 디스패처로 바꾸고, AI 결과는 워커가 부르는 것과 같은 {@link IntonationAttemptLedger}를
  * 테스트가 직접 불러 넣는다 - 워커의 재전송과 회로는 {@code HttpAnalysisDispatcherTest}가 본다. 카드는 발행본을
  * {@link IntonationLearningRegistry}에서 읽는다 (재발행돼도 테스트가 옛 카드를 붙들지 않게).
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 class IntonationScoringApiTest extends IntegrationTest {
 

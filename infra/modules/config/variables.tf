@@ -80,17 +80,6 @@ variable "training_key_prefix" {
   default     = null
 }
 
-variable "redis_host" {
-  type        = string
-  description = "Refresh 토큰 저장소 ElastiCache 기본 엔드포인트 호스트 (data 모듈 출력 redis_host, KAN-223)."
-}
-
-variable "redis_auth_token" {
-  type        = string
-  sensitive   = true
-  description = "ElastiCache AUTH 토큰 (data 모듈 출력 redis_auth_token, KAN-223). SSM SecureString으로만 넘긴다."
-}
-
 # 기본값은 backend SsmPlaceholder.UNSET과 같은 문자열이다 - backend가 이 값을 "설정 전"으로 읽어 그 IdP 로그인만 막는다.
 variable "auth_google_client_id" {
   type        = string

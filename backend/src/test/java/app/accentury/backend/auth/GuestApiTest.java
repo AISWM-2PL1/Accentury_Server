@@ -1,7 +1,6 @@
 package app.accentury.backend.auth;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.common.AccenturyProperties;
 import app.accentury.backend.common.ApiException;
 import app.accentury.backend.common.ErrorCode;
@@ -15,8 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
@@ -50,13 +48,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 게스트 계정의 실행 가능한 명세 (KAN-329, 명세서 §3.21) - 실제 PostgreSQL과 Redis 위에서 돈다.
+ * 게스트 계정의 실행 가능한 명세 (KAN-329, 명세서 §3.21) - 실제 PostgreSQL 위에서 돈다.
  * <p>
  * 발급 상한이 IP당 하루 단위라 테스트마다 다른 IP로 부른다 - 한 IP를 같이 쓰면 앞 테스트가 뒤 테스트의 몫을 깎는다.
  * 게스트의 번역은 {@code TranslationApiTest}가, 돌아올 수 없는 게스트의 파기는 {@link GuestAccountRetentionTest}가 본다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 @ExtendWith(OutputCaptureExtension.class)
 class GuestApiTest extends IntegrationTest {
@@ -77,7 +74,7 @@ class GuestApiTest extends IntegrationTest {
     private TestSessionRepository sessions;
 
     @Autowired
-    private StringRedisTemplate redis;
+    private JdbcClient jdbcClient;
 
     @Autowired
     private GuestQuota guestQuota;
@@ -141,7 +138,7 @@ class GuestApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.code").value("AUTH_CONSENT_REQUIRED"));
 
         assertEquals(before, users.count());
-        assertNull(redis.opsForValue().get(guestQuota.key(ip, today())), "동의가 없는 요청은 하루 상한을 깎지 않는다");
+        assertNull(quotaUsed(ip), "동의가 없는 요청은 하루 상한을 깎지 않는다");
     }
 
     @Test
@@ -181,8 +178,7 @@ class GuestApiTest extends IntegrationTest {
                 .andExpect(jsonPath("$.retryable").value(false));
 
         assertEquals(before, users.count(), "상한을 넘은 요청은 계정을 만들지 않는다");
-        assertEquals(String.valueOf(DAILY_LIMIT), redis.opsForValue().get(guestQuota.key(ip, today())),
-                "넘은 요청은 카운터를 올린 채 두지 않는다");
+        assertEquals(DAILY_LIMIT, quotaUsed(ip), "넘은 요청은 카운터를 올린 채 두지 않는다");
         guest(uniqueIp(), true, POLICY_VERSION).andExpect(status().isOk());
     }
 
@@ -226,7 +222,7 @@ class GuestApiTest extends IntegrationTest {
         assertFalse(key.contains(ip));
         assertFalse(key.contains(RefreshTokens.hash(ip)), "SHA-256(IP)가 그대로 키에 있으면 전수 대입으로 IP가 나온다");
         assertEquals(key, guestQuota.key(ip, today()), "같은 IP와 날짜는 같은 키다");
-        assertNotEquals(key, new GuestQuota(redis, java.time.Clock.systemUTC(), new byte[32]).key(ip, today()),
+        assertNotEquals(key, new GuestQuota(jdbcClient, java.time.Clock.systemUTC(), new byte[32]).key(ip, today()),
                 "비밀값이 다르면 키도 다르다");
     }
 
@@ -237,7 +233,7 @@ class GuestApiTest extends IntegrationTest {
     @Test
     void 토큰_발급이_실패하면_잡았던_하루_상한_칸을_돌려준다() {
         String ip = uniqueIp();
-        RefreshTokens down = new RefreshTokens(redis, properties) {
+        RefreshTokens down = new RefreshTokens(jdbcClient, transactionTemplate, properties) {
             @Override
             public String issue(UUID userId) {
                 throw new ApiException(ErrorCode.AUTH_STORE_UNAVAILABLE);
@@ -250,7 +246,7 @@ class GuestApiTest extends IntegrationTest {
                 () -> failing.guest(new GuestRequest(true, POLICY_VERSION), ip));
 
         assertEquals(ErrorCode.AUTH_STORE_UNAVAILABLE, e.code());
-        assertEquals("0", redis.opsForValue().get(guestQuota.key(ip, today())));
+        assertEquals(0, quotaUsed(ip));
     }
 
     // === 게스트가 쓰는 계정 API ===
@@ -392,5 +388,15 @@ class GuestApiTest extends IntegrationTest {
 
     private JsonNode body(ResultActions result) throws Exception {
         return objectMapper.readTree(result.andReturn().getResponse().getContentAsString());
+    }
+
+    /** 이 IP의 오늘 발급 카운터 - 행이 없으면 null이다. */
+    private Integer quotaUsed(String ip) {
+        return jdbcClient.sql("select used from guest_issue_quota where bucket = :bucket and day = :day")
+                .param("bucket", guestQuota.bucketHash(ip))
+                .param("day", today())
+                .query(Integer.class)
+                .optional()
+                .orElse(null);
     }
 }

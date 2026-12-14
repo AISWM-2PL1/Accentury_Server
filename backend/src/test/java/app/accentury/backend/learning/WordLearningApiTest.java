@@ -1,13 +1,11 @@
 package app.accentury.backend.learning;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.common.AccenturyProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -41,13 +39,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 단어 학습 API의 실행 가능한 명세 (KAN-265, 명세서 §3.16) - 실제 PostgreSQL과 Redis 위에서 가짜 IdP로 돈다.
+ * 단어 학습 API의 실행 가능한 명세 (KAN-265, 명세서 §3.16) - 실제 PostgreSQL 위에서 가짜 IdP로 돈다.
  * <p>
  * 정답표는 발행본 {@code wd-gn-2026.11.1}(V21, KAN-345)을 {@link WordLearningRegistry}에서 읽는다 - 리터럴로 박지 않는 것은 발행본이
  * 재발행되면 테스트가 조용히 옛 정답을 검사하게 되기 때문이다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 class WordLearningApiTest extends IntegrationTest {
 

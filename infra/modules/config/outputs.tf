@@ -16,8 +16,6 @@ output "parameter_names" {
     aws_ssm_parameter.kakao_admin_key.name,
     aws_ssm_parameter.feedback_slack_webhook_url.name,
     aws_ssm_parameter.jwt_secret.name,
-    aws_ssm_parameter.redis_host.name,
-    aws_ssm_parameter.redis_password.name,
     aws_ssm_parameter.google_client_id.name,
     aws_ssm_parameter.apple_bundle_id.name,
     aws_ssm_parameter.kakao_app_id.name,

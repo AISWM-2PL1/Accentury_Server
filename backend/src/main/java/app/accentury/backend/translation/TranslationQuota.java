@@ -6,7 +6,7 @@ import java.util.UUID;
 
 /**
  * 번역 일일 한도 - 계정당 하루 {@value AccenturyProperties.Translation#DAILY_LIMIT}건, 성공한 번역만 센다 (KAN-266, 명세서 §3.18,
- * 2026-10-15 결정). 구현은 {@link RedisTranslationQuota}이고, 테스트는 가짜로 바꿔 끼운다.
+ * 2026-10-15 결정). 구현은 {@link JdbcTranslationQuota}(DB 카운터)이고, 테스트는 가짜로 바꿔 끼운다.
  * <p>
  * LLM을 부르기 전에 칸 하나를 먼저 잡고({@link #acquire}), 성공이 아니면 돌려준다({@link #release}). 확인만 하고 성공한 뒤에
  * 세면 동시 요청이 함께 확인을 통과해 하루 한도를 넘는다.

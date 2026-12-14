@@ -84,7 +84,7 @@ resource "aws_route_table_association" "private" {
   route_table_id = aws_route_table.private.id
 }
 
-# ---- 보안 그룹 3종 + redis-sg + ai-sg ----
+# ---- 보안 그룹 3종 + ai-sg ----
 # 규칙은 인라인이 아니라 aws_vpc_security_group_*_rule 리소스로 분리한다.
 # 인라인로 서로 참조하면 SG 간 순환 참조가 생긴다.
 # description은 교체 강제 속성이고 name이 고정이라(같은 이름을 먼저 만들 수 없다) 살아 있는 스택에서 문구를
@@ -129,11 +129,11 @@ resource "aws_vpc_security_group_ingress_rule" "backend_from_alb" {
   referenced_security_group_id = aws_security_group.alb.id
 }
 
-# 아웃바운드는 443과 SG 참조 3개뿐이다 (KAN-245, 보안 검토 #8). 예전에는 모든 프로토콜과 포트를 열어 두어,
+# 아웃바운드는 443과 SG 참조 2개뿐이다 (KAN-245, 보안 검토 #8). 예전에는 모든 프로토콜과 포트를 열어 두어,
 # 태스크가 뚫리면 음성과 PII를 아무 포트로나 내보낼 수 있었다. 태스크가 밖으로 거는 연결을 목적지별로 적으면:
 #   443 (IPv4, IPv6): ECR 이미지 pull, SSM(secrets 주입), Secrets Manager(RDS 시크릿), CloudWatch(로그, 지표),
 #                     학습 샘플 S3, 소셜 로그인 IdP(카카오, 네이버, 구글, 애플), 슬랙 웹훅, 카카오 공유 API
-#   5432 -> rds-sg, 6379 -> redis-sg, 8000 -> ai-alb-sg
+#   5432 -> rds-sg, 8000 -> ai-alb-sg
 # VPC DNS, ECS 태스크 메타데이터, Time Sync는 SG가 거르지 않는다 (AWS VPC 문서) - 규칙이 필요 없다.
 # 퍼블릭 IP를 받지만 인바운드는 alb-sg 참조 하나뿐이라 인터넷에서 닿을 길이 없다.
 # 살아 있는 SG에서 넓은 규칙을 지우는 apply는 좁은 규칙이 먼저 생긴 뒤여야 한다 - docs/ops/waf-edge.md "backend 아웃바운드 규칙의 적용 순서".
@@ -164,15 +164,6 @@ resource "aws_vpc_security_group_egress_rule" "backend_to_rds" {
   referenced_security_group_id = aws_security_group.rds.id
 }
 
-resource "aws_vpc_security_group_egress_rule" "backend_to_redis" {
-  security_group_id            = aws_security_group.backend.id
-  description                  = "redis 6379 to ElastiCache"
-  ip_protocol                  = "tcp"
-  from_port                    = 6379
-  to_port                      = 6379
-  referenced_security_group_id = aws_security_group.redis.id
-}
-
 resource "aws_vpc_security_group_egress_rule" "backend_to_ai_alb" {
   security_group_id            = aws_security_group.backend.id
   description                  = "ai 8000 to internal AI ALB"
@@ -196,27 +187,6 @@ resource "aws_vpc_security_group_ingress_rule" "rds_from_backend" {
   ip_protocol                  = "tcp"
   from_port                    = 5432
   to_port                      = 5432
-  referenced_security_group_id = aws_security_group.backend.id
-}
-
-# ---- Refresh 토큰 저장소 Redis (KAN-223) ----
-
-# ElastiCache Redis는 backend 태스크만 부른다 - rds-sg와 같은 모양이다. 아웃바운드 규칙이 없는 것은 의도다
-# (Redis가 먼저 거는 연결이 없다).
-resource "aws_security_group" "redis" {
-  name        = "${local.name}-redis-sg"
-  description = "ElastiCache Redis - inbound 6379 only from backend-sg"
-  vpc_id      = aws_vpc.this.id
-
-  tags = { Name = "${local.name}-redis-sg" }
-}
-
-resource "aws_vpc_security_group_ingress_rule" "redis_from_backend" {
-  security_group_id            = aws_security_group.redis.id
-  description                  = "redis 6379 from backend tasks only"
-  ip_protocol                  = "tcp"
-  from_port                    = 6379
-  to_port                      = 6379
   referenced_security_group_id = aws_security_group.backend.id
 }
 

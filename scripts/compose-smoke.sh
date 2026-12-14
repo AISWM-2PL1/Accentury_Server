@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# 루트 compose 풀스택(backend + 가짜 엔진 AI + PostgreSQL + Redis)을 띄워 E2E 스모크를 돌리고 내린다 (KAN-376).
+# 루트 compose 풀스택(backend + 가짜 엔진 AI + PostgreSQL)을 띄워 E2E 스모크를 돌리고 내린다 (KAN-376).
 #
 #   scripts/compose-smoke.sh                                  # backend와 가짜 AI를 소스에서 빌드한다 (test.yml의 compose-smoke)
 #   BACKEND_IMAGE=<pull해 둔 이미지> scripts/compose-smoke.sh   # 그 backend 이미지를 그대로 쓴다 (deploy.yml의 verify)
 #
 # staging이 없어진 뒤(KAN-372) "배포 구성으로 떠서 도는 전 구간"을 처음 보는 자리다. 보는 것은 backend Dockerfile
-# 빌드, 실제 PostgreSQL에 대한 Flyway와 Hibernate validate, Redis, backend와 AI의 내부 호출(토큰 포함), 세션
+# 빌드, 실제 PostgreSQL에 대한 Flyway와 Hibernate validate, backend와 AI의 내부 호출(토큰 포함), 세션
 # 생성부터 결과 조회까지의 시나리오(scripts/e2e_smoke.py)다. AI는 가짜 엔진이라 점수는 추론이 아니다 - 실모델
 # 이미지가 뜨는지는 deploy.yml의 verify가 따로 본다(scripts/ai-image-check.sh).
 #

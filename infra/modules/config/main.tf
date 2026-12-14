@@ -52,7 +52,7 @@ resource "aws_ssm_parameter" "ai_base_url" {
 # ARN을 URL 쿼리에 그대로 넣는다 - 쿼리 구분자(&, =)가 ARN에 없어 인코딩이 필요 없다.
 #
 # sslmode=verify-full (KAN-245): 기본값 prefer는 암호화만 하고 서버 인증서를 검증하지 않아, 경로 중간에서
-# 다른 서버가 RDS인 척해도 붙는다. Redis는 이미 검증하므로 그 비대칭을 없앤다. CA 번들은 backend 이미지에
+# 다른 서버가 RDS인 척해도 붙는다. CA 번들은 backend 이미지에
 # 들어 있다 (backend/Dockerfile의 /app/certs/rds-global-bundle.pem). 이 두 쿼리 파라미터는 wrapper가 자기
 # 것이 아니라서 그대로 pgJDBC에 넘긴다. 서버 쪽 rds.force_ssl은 PG16 기본 파라미터 그룹에서 이미 1이다.
 # 순서 주의: 이 값이 CA 번들 없는 옛 이미지에 닿으면 기동이 실패한다 - 새 이미지 배포가 먼저, 이 apply가
@@ -267,7 +267,7 @@ resource "aws_ssm_parameter" "feedback_slack_webhook_url" {
 # 모든 backend 태스크가 같은 키여야 한다 - 한 태스크가 발급한 Access를 다른 태스크가 검증한다. 대칭 키라 이 값을
 # 읽는 주체는 임의 사용자의 Access를 만들 수 있으므로 위 "시크릿" 절의 write-only 방식을 쓴다 (KAN-242). 회전은
 # local.jwt_secret_version을 올려 apply한 뒤 backend 태스크를 새로 띄운다. 그 순간 발급된 Access(최대 30분)가
-# 전부 무효가 되고, 앱은 refresh로 새로 받는다 (Refresh는 Redis라 영향이 없다).
+# 전부 무효가 되고, 앱은 refresh로 새로 받는다 (Refresh는 서명 키를 쓰지 않아 영향이 없다).
 ephemeral "random_password" "jwt_secret" {
   length  = 64
   special = false
@@ -278,20 +278,6 @@ resource "aws_ssm_parameter" "jwt_secret" {
   type             = "SecureString"
   value_wo         = ephemeral.random_password.jwt_secret.result
   value_wo_version = local.jwt_secret_version
-}
-
-# Refresh 토큰 저장소 ElastiCache의 주소와 AUTH 토큰 (data 모듈). 이름은 Spring Boot 프로퍼티 규칙이다
-# (spring.data.redis.host -> SPRING_DATA_REDIS_HOST). TLS는 application-deploy.yml이 켠다.
-resource "aws_ssm_parameter" "redis_host" {
-  name  = "${var.ssm_prefix}/SPRING_DATA_REDIS_HOST"
-  type  = "String"
-  value = var.redis_host
-}
-
-resource "aws_ssm_parameter" "redis_password" {
-  name  = "${var.ssm_prefix}/SPRING_DATA_REDIS_PASSWORD"
-  type  = "SecureString"
-  value = var.redis_auth_token
 }
 
 # IdP 토큰이 우리 앱의 것인지 가르는 값 셋 (명세서 §3.9). 시크릿이 아니라 String이다. 값은 IdP 콘솔에서 만드는 것이라
