@@ -1,14 +1,12 @@
 package app.accentury.backend.translation;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.common.AccenturyProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -32,7 +30,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 규칙은 {@link TranslationServiceQuotaTest}가 본다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = {"accentury.auth.fake-idp=true", "accentury.translation.rate-limit-per-minute=2"})
 class TranslationRateLimitApiTest extends IntegrationTest {
 

@@ -62,7 +62,7 @@ jobs:
         working-directory: backend
 
   # 루트 compose 풀스택 스모크 (KAN-376). 병합 전에 backend Dockerfile 빌드, 실제 PostgreSQL에 대한 Flyway와
-  # Hibernate validate, Redis, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지의 시나리오
+  # Hibernate validate, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지의 시나리오
   # (scripts/e2e_smoke.py)를 본다. AI는 가짜 엔진(ai/Dockerfile.fake)이라 점수는 추론이 아니다. AWS 자격 증명이
   # 필요 없어 Dependabot PR에서도 돈다. 병합 뒤에는 같은 스크립트가 ECR에 올린 backend 이미지로 한 번 더 돌고,
   # 실모델 ai 이미지 기동과 함께 verified 태그의 조건이 된다 (deploy.yml의 verify).

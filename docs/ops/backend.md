@@ -19,12 +19,12 @@ backend는 `modules/fargate`가 만드는 ECS Fargate 서비스다. EC2 위 dock
 | 구성 | 값 | 비고 |
 | --- | --- | --- |
 | 클러스터 | `accentury-{env}`, 용량 공급자 `FARGATE`만 | `FARGATE_SPOT`은 연결하지 않는다(2026-09-01 결정). Container Insights 끔 |
-| 태스크 정의 | 패밀리 `accentury-{env}-backend`, 0.5 vCPU / 2 GB, `X86_64`, 컨테이너 `backend` 1개 | image = ECR `accentury/backend:<SSM IMAGE_TAG>`, secrets = config 모듈의 SSM 파라미터(staging 28개, prod 29개, 아래), `stopTimeout` 120초, awslogs `/accentury/{env}/backend`(14일), 컨테이너 healthCheck = compose와 같은 bash `/dev/tcp` 검사(interval 10초, retries 6, startPeriod 120초) |
+| 태스크 정의 | 패밀리 `accentury-{env}-backend`, 0.5 vCPU / 2 GB, `X86_64`, 컨테이너 `backend` 1개 | image = ECR `accentury/backend:<SSM IMAGE_TAG>`, secrets = config 모듈의 SSM 파라미터(staging 26개, prod 27개, 아래), `stopTimeout` 120초, awslogs `/accentury/{env}/backend`(14일), 컨테이너 healthCheck = compose와 같은 bash `/dev/tcp` 검사(interval 10초, retries 6, startPeriod 120초) |
 | 서비스 | `backend`, 처음 desired 1, 용량 공급자 전략 `FARGATE` weight 1 | 롤링 배포(min 100% / max 200%), 회로 차단기 + 자동 롤백, `health_check_grace_period_seconds` 150초, 퍼블릭 서브넷 + 퍼블릭 IP, `backend-sg`, 대상 그룹 ip:8080. 태스크 수는 오토스케일링이 1~3에서 조절하고 Terraform은 `desired_count`를 다시 보지 않는다(아래 "오토스케일링") |
 | 실행 역할 | `accentury-{env}-backend-execution` | `AmazonECSTaskExecutionRolePolicy`(ECR pull, 로그) + 이 환경 config 파라미터(secrets 목록과 같다)의 `ssm:GetParameters`. ECS 에이전트 몫이라 컨테이너 안에서는 보이지 않는다 |
 | 태스크 역할 | `accentury-{env}-backend-task` | 아래 표. 애플리케이션이 SDK 기본 체인으로 받는다. IMDS hop limit 조정이 없다 |
 
-secrets 목록은 `modules/config/outputs.tf`의 `parameter_names`다. 이 중 기동 때 비어 있으면 안 되는 이름과 프로퍼티의 대응은 backend의 `DeploymentConfigGuard.SSM_NAMES`가 정본이다 ([`secrets-ssm.md`](secrets-ssm.md)). 공통 26개에 음성 저장 파라미터 2개(`training_bucket_enabled`, 두 환경 true)가 붙어 staging 28개, 번역 기록 버킷 파라미터 1개(`translation_records_enabled`, prod만 true)가 더 붙어 prod 29개다. 저장을 끈 환경의 목록에는 그 이름이 없다.
+secrets 목록은 `modules/config/outputs.tf`의 `parameter_names`다. 이 중 기동 때 비어 있으면 안 되는 이름과 프로퍼티의 대응은 backend의 `DeploymentConfigGuard.SSM_NAMES`가 정본이다 ([`secrets-ssm.md`](secrets-ssm.md)). 공통 24개에 음성 저장 파라미터 2개(`training_bucket_enabled`, 두 환경 true)가 붙어 staging 26개, 번역 기록 버킷 파라미터 1개(`translation_records_enabled`, prod만 true)가 더 붙어 prod 27개다. 저장을 끈 환경의 목록에는 그 이름이 없다.
 
 태스크 역할의 권한은 애플리케이션이 실제로 부르는 것뿐이다.
 

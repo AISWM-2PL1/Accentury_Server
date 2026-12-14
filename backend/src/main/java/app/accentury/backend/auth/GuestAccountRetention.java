@@ -21,14 +21,13 @@ import java.util.concurrent.TimeUnit;
  * 앱에는 게스트용 탈퇴 버튼이 없으므로(KAN-330) 이 잡이 유일한 파기 경로다 - 탈퇴와 같은 절차로 지운다
  * ({@link WithdrawalService#purgeGuest}).
  * <p>
- * 판정은 Redis의 사용자 색인({@code rtuser:{id}})이 있는가다. 색인은 발급과 회전 때마다 수명이 다시 30일이 되어 그
- * 사용자의 어느 로그인보다 늦게 끝나고, 마지막 로그인이 폐기되면 바로 사라진다 ({@link RefreshTokens}). 그래서 계정에
- * 마지막 사용 시각을 따로 적지 않는다.
+ * 판정은 {@code refresh_token} 표에 그 사용자의 만료되지 않은 행이 있는가다. 발급과 회전 때마다 30일 뒤 만료되는 새 행이
+ * 생기고, 로그아웃과 폐기는 행을 지운다 ({@link RefreshTokens}). 그래서 계정에 마지막 사용 시각을 따로 적지 않는다.
  * <p>
- * Redis가 답하지 못하면 그 회차를 통째로 그만둔다 - "모른다"를 "없다"로 읽으면 장애 한 번에 살아 있는 게스트를 지운다.
+ * 토큰 저장소가 답하지 못하면 그 회차를 통째로 그만둔다 - "모른다"를 "없다"로 읽으면 장애 한 번에 살아 있는 게스트를 지운다.
  * 계정 하나의 파기 실패는 다르다: 그 계정만 건너뛰고 나머지를 계속 본다.
- * Redis의 데이터가 사라진 경우(재생성)는 다르다: 그때는 Refresh도 전부 사라져 게스트들이 실제로 돌아올 수 없으므로
- * 지우는 것이 맞다.
+ * Refresh 행이 사라진 경우는 다르다: 그때는 게스트들이 실제로 돌아올 수 없으므로 지우는 것이 맞다. 그래서 2026-12
+ * Redis에서 DB로 옮길 때(KAN-382)는 이 잡의 첫 회차(기동 65분 뒤) 전에 옛 키를 옮긴다.
  */
 @Component
 class GuestAccountRetention {
@@ -37,7 +36,7 @@ class GuestAccountRetention {
 
     /**
      * 갓 만든 계정을 건드리지 않는 여유. 발급은 계정을 커밋한 뒤에 Refresh를 내므로({@code AuthService.guest}) 그 사이의
-     * 계정은 색인이 아직 없다.
+     * 계정은 Refresh 행이 아직 없다.
      */
     static final Duration GRACE = Duration.ofHours(1);
 

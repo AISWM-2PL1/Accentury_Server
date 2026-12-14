@@ -174,11 +174,11 @@ test('1항 표의 보유 기간이 행마다 코드와 맞는다', () => {
     ['계정 (앱)', ['탈퇴'], 'auth/AppUser.java, V2__app_user.sql'],
     // 게스트 계정은 Refresh가 전부 만료되면(30일 동안 회전 없음) 정리 잡이 6시간마다 걷어 간다 (KAN-329).
     ['게스트 계정 (앱)', ['30일', '하루 안에'], 'auth/GuestAccountRetention.java, application.yml auth.refresh-token-ttl'],
-    // 게스트 발급 상한의 Redis 카운터는 다음 날 KST 01시에 만료된다 (KAN-329).
+    // 게스트 발급 상한의 카운터(DB guest_issue_quota 행)는 다음 날 KST 01시에 만료된다 (KAN-329, KAN-382 V23).
     ['게스트 계정 발급 횟수 (앱)', ['다음 날 오전 1시'], 'auth/GuestQuota.java EXPIRE_AT'],
     // 번역 신고는 1년 뒤 정리 잡이 지운다 (KAN-343, AccenturyProperties.Translation.REPORT_RETENTION).
     ['번역 신고 기록 (앱)', ['1년'], 'AccenturyProperties.Translation.REPORT_RETENTION, TranslationReportRetention.java'],
-    // Refresh 토큰 수명 (application.yml auth.refresh-token-ttl: 30d, RefreshTokens의 Redis TTL).
+    // Refresh 토큰 수명 (application.yml auth.refresh-token-ttl: 30d, DB refresh_token 행의 expires_at).
     ['로그인 토큰', ['30일', '로그아웃'], 'application.yml auth.refresh-token-ttl, auth/RefreshTokens.java'],
     ['테스트 결과와 어휘 답안', ['24시간'], 'application.yml analysis.retention: 24h'],
     // 카카오 공유 웹훅의 중복 판별용 수신 기록 (KAN-164). 기본값 7일은
@@ -693,7 +693,7 @@ test('사투리 번역기 절이 있고 구글 전송, 보관 항목, 장소, �
   assert.ok(translator.includes('서버 운영 로그에 남기지 않습니다'), '로그에 텍스트를 남기지 않는다는 말이 없다');
   assert.ok(translator.includes('Amazon S3') && translator.includes('ap-northeast-2'), '보관 장소가 없다');
   assert.ok(translator.includes('기간 제한 없이 보관'), '보유 기간이 없다 (만료 없음)');
-  // 횟수 제한 (KAN-322, RedisTranslationQuota). 호출 수는 번역이 안 된 요청까지 세므로 번역된 횟수만 적으면 거짓 고지다.
+  // 횟수 제한 (KAN-322, DB translation_quota 행). 호출 수는 번역이 안 된 요청까지 세므로 번역된 횟수만 적으면 거짓 고지다.
   for (const item of ['하루 5번까지', '번역이 된 경우만', '하루 20번까지', '짧은 시간에 요청이 몰리면', '그날 번역 서버에 보낸 요청 횟수']) {
     assert.ok(translator.includes(item), `사투리 번역기 절의 횟수 제한에 「${item}」이 없다`);
   }

@@ -1,7 +1,6 @@
 package app.accentury.backend.upload;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.analysis.AnalysisDispatcher;
 import app.accentury.backend.common.AccenturyProperties;
 import app.accentury.backend.common.AdminAuth;
@@ -12,7 +11,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -47,7 +45,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@code HttpAnalysisDispatcherTest}와 {@code S3TrainingSampleStoreTest}가 본다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = {"accentury.auth.fake-idp=true",
         "accentury.admin.token=" + VoiceUploadConsentTest.ADMIN_TOKEN})
 class VoiceUploadConsentTest extends IntegrationTest {

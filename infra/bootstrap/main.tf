@@ -72,8 +72,8 @@ resource "aws_s3_bucket_public_access_block" "tfstate" {
   restrict_public_buckets = true
 }
 
-# 옛 state 버전의 보존 기한 (KAN-242). state에는 값이 남는 시크릿이 있었고(지금도 Redis AUTH 토큰이 남는다,
-# modules/data 주석) 버전 관리가 그 옛 값을 무기한 붙들고 있었다. 회전으로 값을 바꿔도 이전 버전 객체에는 옛 값이
+# 옛 state 버전의 보존 기한 (KAN-242). state에는 값이 남는 시크릿이 있었고(KAN-382에서 ElastiCache를 없애기 전까지는
+# Redis AUTH 토큰도 남았다) 버전 관리가 그 옛 값을 무기한 붙들고 있었다. 회전으로 값을 바꿔도 이전 버전 객체에는 옛 값이
 # 그대로라, 기한을 두어 회전 전 값이 언젠가는 사라지게 한다. 30일은 "잘못된 apply 뒤 이전 state로 복구"(위 버전
 # 관리 주석)에 충분한 창이다 - 문제를 30일 넘게 모르고 지나가는 경우는 복구보다 재import가 낫다.
 #

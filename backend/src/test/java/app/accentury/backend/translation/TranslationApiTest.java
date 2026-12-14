@@ -1,7 +1,6 @@
 package app.accentury.backend.translation;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.common.AccenturyProperties;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
@@ -13,7 +12,6 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -42,11 +40,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 사투리 텍스트 번역 API의 실행 가능한 명세 (KAN-266, 방향은 KAN-316, 명세서 §3.18) - 실제 PostgreSQL과 Redis 위에서 가짜 IdP와 가짜 LLM으로
+ * 사투리 텍스트 번역 API의 실행 가능한 명세 (KAN-266, 방향은 KAN-316, 명세서 §3.18) - 실제 PostgreSQL 위에서 가짜 IdP와 가짜 LLM으로
  * 돈다. 가짜 LLM은 시나리오마다 답을 정하고({@link ScriptedTranslator}), 기록은 받아 적기만 한다({@link RecordingStore}).
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 @ExtendWith(OutputCaptureExtension.class)
 class TranslationApiTest extends IntegrationTest {

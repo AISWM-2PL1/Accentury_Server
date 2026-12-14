@@ -27,8 +27,8 @@ import java.util.concurrent.Executor;
  *       번역 기록의 대체 ID 대응표 행도 지운다 (KAN-266, §3.18) - S3의 번역 기록은 남고 누구의 것인지 알 수 없게 된다.
  *       번역 신고는 계정 id만 비운다 (KAN-343, §3.22) - 신고 내용은 보존 기간까지 남는다. 커밋되는 순간 같은 Access는 {@code findActive}가 거절하고(블랙리스트
  *       없이, INFO-2), 같은 Refresh도 회전 뒤 계정 확인에서 거절된다 ({@code AuthService.refresh}).</li>
- *   <li><b>Refresh 폐기</b> - 모든 기기의 패밀리를 Redis에서 지운다. 위 계정 확인이 이미 막으므로 여기가 실패해도(Redis
- *       장애) 탈퇴는 성공으로 답하고 WARN만 남긴다 - 남은 키는 30일 TTL로 사라진다. 커밋 뒤에 503을 내면 앱이 재시도하고,
+ *   <li><b>Refresh 폐기</b> - 모든 기기의 패밀리를 {@code refresh_token} 표에서 지운다. 위 계정 확인이 이미 막으므로 여기가
+ *       실패해도(DB 장애) 탈퇴는 성공으로 답하고 WARN만 남긴다 - 남은 행은 30일 만료로 사라진다. 커밋 뒤에 503을 내면 앱이 재시도하고,
  *       그 재시도는 401이 되어 사용자가 탈퇴가 됐는지 알 수 없다.</li>
  *   <li><b>제공자 연결 해제</b> - 애플은 토큰 revoke({@link AppleTokenRevoker}), 카카오와 네이버는 연결 해제
  *       ({@link IdpUnlinker}, KAN-343)다. 실패해도 WARN이다. 구글과 게스트는 대상이 아니다. 카카오와 네이버는

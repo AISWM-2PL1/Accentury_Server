@@ -27,7 +27,7 @@
 # 검증 표시 (Codex P1 반영, KAN-376): verify job의 두 검증이 모두 통과한 SHA에만 ECR에서 같은 이미지에
 # verified-<sha> 태그를 하나 더 붙인다 (IMMUTABLE은 기존 태그 덮어쓰기만 막고 새 태그 추가는 허용). prod는
 # verified 태그가 있는 SHA만 고른다 - 빌드만 되고 검증에서 실패한 이미지는 승격되지 않는다. 이 표시는 prod
-# 역할의 ECR 조회 권한만으로 확인된다. 러너 검증이 못 보는 것(실제 IAM 권한과 SSM 값, ElastiCache TLS와 인증,
+# 역할의 ECR 조회 권한만으로 확인된다. 러너 검증이 못 보는 것(실제 IAM 권한과 SSM 값, RDS TLS와 인증,
 # CloudFront와 WAF, AI 호스트 부팅)은 prod 반영에서 처음 드러나고, 방어선은 prod 승인, 자동 롤백, prod
 # 스모크다 (docs/ops/deploy.md "러너 검증").
 #
@@ -138,7 +138,7 @@ jobs:
   # ---- 러너 검증: 방금 올린 두 이미지 (KAN-376) ----
   # staging 반영과 스모크가 하던 "배포 구성으로 떠서 도는가"를 러너 안에서 본다. 둘 다 ECR에서 다시 받은 바로 그
   # 이미지로 돈다 - 그래야 verified 태그가 검증한 이미지를 가리킨다.
-  #   1. compose 풀스택 스모크: 올린 backend 이미지 + 가짜 엔진 AI + PostgreSQL + Redis로 scripts/e2e_smoke.py.
+  #   1. compose 풀스택 스모크: 올린 backend 이미지 + 가짜 엔진 AI + PostgreSQL로 scripts/e2e_smoke.py.
   #      PR의 compose-smoke와 같은 스크립트(scripts/compose-smoke.sh)이고, 그쪽은 소스에서 빌드한 이미지로 돈다.
   #   2. 실모델 ai 이미지 기동: 운영 메모리 상한 3GiB에서 워밍업을 마치고 healthy가 되는지(scripts/ai-image-check.sh).
   #      걸린 시간과 메모리를 실행 요약에 남긴다.

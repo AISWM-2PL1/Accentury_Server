@@ -1,15 +1,14 @@
 package app.accentury.backend.auth;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.common.AccenturyProperties;
 import app.accentury.backend.common.ApiException;
 import app.accentury.backend.common.ErrorCode;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.TestPropertySource;
@@ -32,13 +31,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 돌아올 수 없는 게스트 계정의 파기 (KAN-329 AC 6, 명세서 §3.21, §5.5) - 실제 PostgreSQL과 Redis 위에서 돈다.
+ * 돌아올 수 없는 게스트 계정의 파기 (KAN-329 AC 6, 명세서 §3.21, §5.5) - 실제 PostgreSQL 위에서 돈다.
  * <p>
- * "30일 동안 쓰지 않음"은 Redis의 수명이 만드는 상태라 시계를 돌려 재현하지 못한다. 그 끝 상태(사용자 색인이 없음)를
- * 로그아웃이나 키 삭제로 만들어 본다 - 잡이 보는 것도 색인의 유무뿐이다.
+ * "30일 동안 쓰지 않음"은 토큰 행의 만료 시각이 만드는 상태다. 그 끝 상태(만료되지 않은 행이 없음)를 로그아웃이나 만료
+ * 시각을 과거로 돌리는 것으로 만들어 본다 - 잡이 보는 것도 그 행의 유무뿐이다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 class GuestAccountRetentionTest extends IntegrationTest {
 
@@ -60,7 +58,10 @@ class GuestAccountRetentionTest extends IntegrationTest {
     private WithdrawalService withdrawalService;
 
     @Autowired
-    private StringRedisTemplate redis;
+    private JdbcClient jdbc;
+
+    @Autowired
+    private TransactionTemplate transactionTemplate;
 
     @Autowired
     private AccenturyProperties properties;
@@ -83,8 +84,8 @@ class GuestAccountRetentionTest extends IntegrationTest {
     void Refresh가_만료된_게스트는_탈퇴와_같이_파기되고_그_토큰은_401이다() throws Exception {
         JsonNode guest = guest();
         UUID userId = userId(guest);
-        // 30일 동안 회전이 없으면 패밀리와 사용자 색인이 함께 만료된다 - 그 끝 상태다.
-        redis.delete(RefreshTokens.USER_KEY + userId);
+        // 30일 동안 회전이 없으면 그 계정의 토큰 행이 모두 만료된다 - 그 끝 상태다.
+        expireLogins(userId);
 
         int purged = retention.purgeUnreachable(afterGrace());
 
@@ -111,9 +112,9 @@ class GuestAccountRetentionTest extends IntegrationTest {
     }
 
     @Test
-    void 갓_만든_게스트는_색인이_없어도_여유_동안_지우지_않는다() throws Exception {
+    void 갓_만든_게스트는_로그인이_없어도_여유_동안_지우지_않는다() throws Exception {
         JsonNode guest = guest();
-        redis.delete(RefreshTokens.USER_KEY + userId(guest));
+        expireLogins(userId(guest));
 
         // 발급이 계정을 커밋하고 Refresh를 내기 전의 순간과 같은 상태다.
         retention.purgeUnreachable(Instant.now());
@@ -132,7 +133,7 @@ class GuestAccountRetentionTest extends IntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
         UUID userId = userId(login);
-        redis.delete(RefreshTokens.USER_KEY + userId);
+        expireLogins(userId);
 
         retention.purgeUnreachable(afterGrace());
 
@@ -144,8 +145,8 @@ class GuestAccountRetentionTest extends IntegrationTest {
     @Test
     void Refresh_저장소가_답하지_않으면_아무것도_지우지_않고_그만둔다() throws Exception {
         JsonNode guest = guest();
-        redis.delete(RefreshTokens.USER_KEY + userId(guest));
-        RefreshTokens down = new RefreshTokens(redis, properties) {
+        expireLogins(userId(guest));
+        RefreshTokens down = new RefreshTokens(jdbc, transactionTemplate, properties) {
             @Override
             public boolean hasLiveLogin(UUID userId) {
                 throw new ApiException(ErrorCode.AUTH_STORE_UNAVAILABLE);
@@ -168,7 +169,7 @@ class GuestAccountRetentionTest extends IntegrationTest {
         UUID first = userId(guest());
         UUID second = userId(guest());
         for (UUID id : new UUID[]{failing, first, second}) {
-            redis.delete(RefreshTokens.USER_KEY + id);
+            expireLogins(id);
         }
         WithdrawalService flaky = new WithdrawalService(null, null, null, null, null, null, null, null, null, null) {
             @Override
@@ -213,5 +214,12 @@ class GuestAccountRetentionTest extends IntegrationTest {
 
     private static String bearer(JsonNode tokens) {
         return "Bearer " + tokens.get("accessToken").asString();
+    }
+
+    /** 그 계정의 토큰 행을 모두 만료시킨다 - 30일 동안 회전이 없었던 것과 같다. 정리 잡이 행을 지우기 전의 상태다. */
+    private void expireLogins(UUID userId) {
+        jdbc.sql("update refresh_token set expires_at = now() - interval '1 second' where user_id = :userId")
+                .param("userId", userId)
+                .update();
     }
 }

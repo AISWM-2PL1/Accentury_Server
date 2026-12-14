@@ -99,6 +99,7 @@
   SecureString은 AWS 관리 키라 kms 권한이 따로 없다.
   **지금 (2026-10-29)**: secrets는 staging 28개, prod 29개다(`modules/config/outputs.tf`의 `parameter_names`). 태스크 역할에는
   음성 버킷 PutObject(KAN-269)와 prod 번역 기록 PutObject(KAN-266)가 더 붙었다. 지금 목록은 [`docs/ops/secrets-ssm.md`](../ops/secrets-ssm.md)와 [`docs/ops/backend.md`](../ops/backend.md).
+  **지금 (2026-12-14)**: KAN-382에서 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PASSWORD`가 빠져 staging 26개, prod 27개다.
 - **backend 태스크도 퍼블릭 서브넷 + 퍼블릭 IP, VPC 엔드포인트 없음 (KAN-165)**: ECR, SSM,
   Secrets Manager, CloudWatch에 닿으려면 사설 서브넷에서는 NAT(KAN-121이 뺌) 또는 VPC
   엔드포인트 5종(ecr.api, ecr.dkr, logs, ssm, secretsmanager - 개당 시간당 0.013달러, 월
@@ -441,6 +442,9 @@ state(버전 관리 버킷)에 평문으로 남으면 버킷 읽기 주체가 JW
 
 provider에 write-only 인자가 없고, Redis는 사설 서브넷 + redis-sg(backend-sg의 6379만)라 토큰만으로는 쓸 수 없다.
 
+**지금 (2026-12-14)**: KAN-382에서 ElastiCache를 없애 이 토큰도 state에서 빠진다. 삭제 apply 전의 옛 state 버전에 남은 값은
+state 버킷의 이전 버전 30일 만료 규칙으로 사라진다.
+
 #### state 버킷 읽기 주체를 좁히지 않는다 (KAN-242)
 
 역할 목록이 틀리면 state가 잠기고, 읽을 수 있는 주체는 전부 SSM도 직접 읽는 관리자라 얻는 것이 없다. 대신 이전 버전 30일 만료와 TLS 강제를 둔다.
@@ -453,13 +457,31 @@ provider에 write-only 인자가 없고, Redis는 사설 서브넷 + redis-sg(ba
 
 staging 실증이 prod 무료 한도를 쓰지 않게 프로젝트를 나눴다. RPD 500이 프로젝트 전체 몫이라 한 계정이 다 쓰지 못하게 5건 한도를 Redis에 뒀다. prod 기록 버킷은 `prevent_destroy`로 지키고 staging은 비용 때문에 기록하지 않는다.
 
+**지금 (2026-12-14)**: 한도 카운터는 DB `translation_quota` 테이블의 `used`다 (KAN-382).
+
 #### 번역 호출 수 상한과 WAF 집계 (KAN-322, 2026-11-07)
 
 성공만 세는 5건 한도는 LLM이 거절하는 문장의 반복에 걸리지 않아 한 계정이 RPD 500을 소진할 수 있었다. 호출 수를 Redis에 따로 세어 계정당 하루 20번으로 막고, 계정당 분당 6회와 WAF 10번 규칙 집계를 더했다. 2026-10-08의 「번역에 WAF rate 규칙을 걸지 않는다」를 이렇게 바꿨다.
 
+**지금 (2026-12-14)**: 호출 수는 같은 `translation_quota` 행의 `calls`다 (KAN-382).
+
 #### Redis를 backend health에서 뺌, 스냅샷 없음 (KAN-223)
 
 넣으면 Redis 장애 때 ALB가 태스크를 전부 뺀다. 노드 교체 시 손실은 Refresh뿐이라 한 번씩 다시 로그인하면 된다.
+
+**지금 (2026-12-14)**: KAN-382에서 Redis를 없애 이 결정은 더 쓰이지 않는다. 토큰과 한도 카운터는 RDS 테이블이라 RDS 자동 백업(7일)에
+함께 든다.
+
+#### ElastiCache를 없애고 토큰과 한도를 PostgreSQL 테이블로 옮김 (KAN-382, 2026-12-12)
+
+ElastiCache(Valkey 7.2, `cache.t4g.micro` 1노드)는 월 약 2.2만 원(부가세 포함)으로 새 계정 prod 비용의 약 9%였고(KAN-372),
+옛 prod의 최근 14일 메모리 사용 최대치는 6.89MB였다. 이 정도는 이미 있는 RDS가 감당하므로 Refresh 토큰, 게스트 발급 상한,
+번역 일일 한도를 Flyway V23의 `refresh_token`, `guest_issue_quota`, `translation_quota` 테이블로 옮겼다. Redis TTL 자리는 행마다
+`expires_at` 열과 10분 주기 정리(`ExpiredRowSweeper`)가, Lua 스크립트가 맡던 회전의 원자성은 행 잠금(`for update`) 트랜잭션이
+맡는다. V23은 테이블을 더하기만 해서 Terraform 삭제를 apply하기 전까지는 옛 이미지로 되돌릴 수 있다. 토큰은 배포 직후 일회성
+스크립트로 옮겨 사용자가 다시 로그인하지 않게 하고, Terraform 삭제(ElastiCache, redis-sg, `SPRING_DATA_REDIS_*`)는 같은 PR에
+넣되 apply는 새 이미지가 2~3일 안정된 뒤에 한다 (2026-12-14 결정). 절차는 [`docs/ops/secrets-ssm.md`](../ops/secrets-ssm.md)
+"ElastiCache 제거 순서".
 
 #### 음성 버킷을 두 환경 공용 하나로, bootstrap 소유 (KAN-269, 2026-10-04)
 

@@ -1,7 +1,6 @@
 package app.accentury.backend.auth;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.common.AccenturyProperties;
 import app.accentury.backend.session.TestSession;
 import app.accentury.backend.session.TestSessionRepository;
@@ -13,8 +12,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
-import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,7 +23,7 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDate;
 import java.time.ZoneId;
-import java.util.ArrayList;
+import java.sql.Timestamp;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -47,13 +44,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 계정 인증 API 전 구간 (KAN-223 AC, 명세서 §3.1, §3.9~§3.13) - 실제 PostgreSQL과 Redis 위에서 가짜 IdP로 돈다.
+ * 계정 인증 API 전 구간 (KAN-223 AC, 명세서 §3.1, §3.9~§3.13) - 실제 PostgreSQL 위에서 가짜 IdP로 돈다.
  * <p>
  * IdP 자체의 검증(서명, aud, nonce, app_id)은 {@link IdTokenVerifiersTest}와 {@link RestIdpVerifiersTest}가 보고,
  * 여기는 가짜 IdP({@code fake:<sub>})로 그 뒤의 흐름 - 가입, 재로그인, 프로필, 토큰 회전, 세션 귀속 - 을 본다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 @ExtendWith(OutputCaptureExtension.class)
 class AuthApiTest extends IntegrationTest {
@@ -75,9 +71,6 @@ class AuthApiTest extends IntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbc;
-
-    @Autowired
-    private StringRedisTemplate redis;
 
     // === 로그인 = 가입 겸용 (§3.9) ===
 
@@ -440,33 +433,32 @@ class AuthApiTest extends IntegrationTest {
     }
 
     @Test
-    void 패밀리_집합이_사라진_토큰은_되살아나지_않고_401이다() throws Exception {
-        // 메모리 축출이나 부분 삭제로 패밀리 집합만 없어진 상태 (Codex 리뷰 P1) - 그 토큰으로 패밀리를 다시 만들면
-        // 로그아웃이나 재사용 폐기가 새어 나간다.
+    void 만료된_Refresh는_행이_남아_있어도_401이다() throws Exception {
+        // 정리 잡(ExpiredRowSweeper)은 10분마다 돈다 - 그 사이에 남은 만료 행으로 회전되면 수명이 끝없이 늘어난다.
         String refreshToken = body(login("KAKAO", uniqueSub(), true)).get("refreshToken").asString();
-        String tokenKey = RefreshTokens.TOKEN_KEY + RefreshTokens.hash(refreshToken);
-        Object family = redis.opsForHash().get(tokenKey, "f");
-        redis.delete(RefreshTokens.FAMILY_KEY + family);
+        jdbc.update("update refresh_token set expires_at = now() - interval '1 second' where token_hash = ?",
+                RefreshTokens.hash(refreshToken));
 
         refresh(refreshToken)
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_REFRESH_INVALID"));
-        assertFalse(Boolean.TRUE.equals(redis.hasKey(tokenKey)), "남은 토큰 키도 지운다");
     }
 
     @Test
-    void 회전할_때_만료된_멤버를_패밀리_집합에서_걷어_낸다() throws Exception {
-        // 계속 쓰는 로그인은 패밀리 TTL이 늘어나므로, 걷어 내지 않으면 집합이 끝없이 커진다 (Codex 2차 리뷰 P2).
+    void 회전된_토큰은_원래_만료까지_남고_새_토큰이_같은_패밀리로_생긴다() throws Exception {
+        // 남겨야 같은 토큰이 다시 왔을 때 재사용(401 REUSED)과 모르는 토큰(401 INVALID)을 가른다.
         String first = body(login("KAKAO", uniqueSub(), true)).get("refreshToken").asString();
-        String firstKey = RefreshTokens.TOKEN_KEY + RefreshTokens.hash(first);
-        String familyKey = RefreshTokens.FAMILY_KEY + redis.opsForHash().get(firstKey, "f");
         String second = body(refresh(first)).get("refreshToken").asString();
-        redis.delete(firstKey);    // 첫 토큰의 TTL이 끝난 것과 같다.
 
-        body(refresh(second).andExpect(status().isOk()));
-
-        assertFalse(Boolean.TRUE.equals(redis.opsForSet().isMember(familyKey, RefreshTokens.hash(first))));
-        assertEquals(2L, redis.opsForSet().size(familyKey), "살아 있는 둘(회전된 두 번째, 새 세 번째)만 남는다");
+        Map<String, Object> rotated = jdbc.queryForMap(
+                "select family_id, rotated_at, expires_at from refresh_token where token_hash = ?", RefreshTokens.hash(first));
+        Map<String, Object> fresh = jdbc.queryForMap(
+                "select family_id, rotated_at, expires_at from refresh_token where token_hash = ?", RefreshTokens.hash(second));
+        assertNotNull(rotated.get("rotated_at"), "낸 토큰에 회전 시각이 찍힌다");
+        assertNull(fresh.get("rotated_at"), "새 토큰은 아직 쓸 수 있다");
+        assertEquals(rotated.get("family_id"), fresh.get("family_id"));
+        assertTrue(((Timestamp) fresh.get("expires_at")).after((Timestamp) rotated.get("expires_at")),
+                "새 토큰은 회전 시각에서 다시 30일이다");
     }
 
     @Test
@@ -524,19 +516,13 @@ class AuthApiTest extends IntegrationTest {
         String deviceB = body(login("KAKAO", sub, false)).get("refreshToken").asString();
         String access = deviceA.get("accessToken").asString();
         String userId = deviceA.get("user").get("id").asString();
-        // 두 기기의 토큰 키와 패밀리 키 - 탈퇴 계정의 refresh는 Redis와 무관하게 계정 확인에서 401이 되므로, 401만 보면
-        // 폐기 스크립트가 키를 빠뜨려도 통과한다 (PR #9 리뷰). 키가 실제로 사라졌는지를 따로 본다.
-        List<String> keys = new ArrayList<>();
-        for (String refreshToken : List.of(deviceA.get("refreshToken").asString(), deviceB)) {
-            String tokenKey = RefreshTokens.TOKEN_KEY + RefreshTokens.hash(refreshToken);
-            keys.add(tokenKey);
-            keys.add(RefreshTokens.FAMILY_KEY + redis.opsForHash().get(tokenKey, "f"));
-        }
-        assertEquals(4L, redis.countExistingKeys(keys), "탈퇴 전에는 두 기기의 토큰과 패밀리가 있다");
+        // 두 기기의 토큰 행 - 탈퇴 계정의 refresh는 토큰 행과 무관하게 계정 확인에서 401이 되므로, 401만 보면 폐기가 행을
+        // 빠뜨려도 통과한다 (PR #9 리뷰). 행이 실제로 사라졌는지를 따로 본다.
+        assertEquals(2, refreshRows(userId), "탈퇴 전에는 두 기기의 토큰이 있다");
 
         withdraw(access, null).andExpect(status().isNoContent());
 
-        assertEquals(0L, redis.countExistingKeys(keys), "두 기기의 토큰 키와 패밀리 키를 모두 지운다");
+        assertEquals(0, refreshRows(userId), "두 기기의 토큰 행을 모두 지운다");
 
         me(access)
                 .andExpect(status().isUnauthorized())
@@ -547,7 +533,6 @@ class AuthApiTest extends IntegrationTest {
         refresh(deviceB)
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("AUTH_REFRESH_INVALID"));
-        assertFalse(Boolean.TRUE.equals(redis.hasKey(RefreshTokens.USER_KEY + userId)), "사용자 색인도 지운다");
     }
 
     @Test
@@ -624,13 +609,19 @@ class AuthApiTest extends IntegrationTest {
     }
 
     @Test
-    void 사용자_색인이_없는_옛_로그인도_탈퇴_뒤_refresh가_401이다() throws Exception {
-        // 색인(KAN-241) 도입 전에 발급된 로그인과 같다 - 폐기가 닿지 않아도 refresh가 계정을 다시 확인해 막는다.
+    void 토큰_폐기가_빠진_탈퇴_계정도_refresh가_401이다() throws Exception {
+        // 탈퇴의 토큰 폐기는 커밋 뒤의 최선 단계다 (WithdrawalService) - 폐기가 실패해 행이 남아도 refresh가 계정을 다시
+        // 확인해 막는다. 탈퇴 뒤 행을 되살려 그 상태를 만든다.
         JsonNode login = body(login("KAKAO", uniqueSub(), true));
         String refreshToken = login.get("refreshToken").asString();
-        redis.delete(RefreshTokens.USER_KEY + login.get("user").get("id").asString());
+        Map<String, Object> row = jdbc.queryForMap(
+                "select user_id, family_id, expires_at, created_at from refresh_token where token_hash = ?",
+                RefreshTokens.hash(refreshToken));
 
         withdraw(login.get("accessToken").asString(), null).andExpect(status().isNoContent());
+        jdbc.update("insert into refresh_token (token_hash, user_id, family_id, rotated_at, expires_at, created_at) "
+                        + "values (?, ?, ?, null, ?, ?)", RefreshTokens.hash(refreshToken), row.get("user_id"),
+                row.get("family_id"), row.get("expires_at"), row.get("created_at"));
 
         refresh(refreshToken)
                 .andExpect(status().isUnauthorized())
@@ -686,22 +677,25 @@ class AuthApiTest extends IntegrationTest {
     }
 
     @Test
-    void 로그아웃과_새_로그인은_사용자_색인을_정리한다() throws Exception {
+    void 로그아웃은_그_로그인의_패밀리만_지운다() throws Exception {
         String sub = uniqueSub();
         JsonNode first = body(login("KAKAO", sub, true));
-        String userKey = RefreshTokens.USER_KEY + first.get("user").get("id").asString();
+        String userId = first.get("user").get("id").asString();
         String second = body(login("KAKAO", sub, false)).get("refreshToken").asString();
-        assertEquals(2L, redis.opsForSet().size(userKey));
+        String secondRotated = body(refresh(second)).get("refreshToken").asString();
+        assertEquals(3, refreshRows(userId), "첫 로그인 1행, 둘째 로그인은 회전된 행과 새 행 2행");
 
         logout(first.get("accessToken").asString(), first.get("refreshToken").asString())
                 .andExpect(status().isNoContent());
-        assertEquals(1L, redis.opsForSet().size(userKey), "로그아웃한 패밀리는 색인에서 빠진다");
 
-        // TTL이 끝난 패밀리와 같다 - 다음 로그인이 걷어 낸다.
-        Object family = redis.opsForHash().get(RefreshTokens.TOKEN_KEY + RefreshTokens.hash(second), "f");
-        redis.delete(RefreshTokens.FAMILY_KEY + family);
-        body(login("KAKAO", sub, false));
-        assertEquals(1L, redis.opsForSet().size(userKey), "사라진 패밀리를 걷어 내고 새 것만 남는다");
+        assertEquals(2, refreshRows(userId), "로그아웃한 패밀리의 행만 빠진다");
+        refresh(secondRotated).andExpect(status().isOk());
+    }
+
+    private int refreshRows(String userId) {
+        Integer rows = jdbc.queryForObject("select count(*) from refresh_token where user_id = ?::uuid",
+                Integer.class, userId);
+        return rows != null ? rows : 0;
     }
 
     // === 세션 생성의 계정 귀속 (§3.1, FR-AC-11) ===

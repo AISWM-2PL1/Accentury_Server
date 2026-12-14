@@ -1,7 +1,6 @@
 package app.accentury.backend.auth;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.common.AccenturyProperties;
 import app.accentury.backend.session.TestSession;
 import app.accentury.backend.session.TestSessionRepository;
@@ -16,7 +15,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -44,14 +42,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 음성 저장 선택 동의 (KAN-269, 명세서 §3.1, §3.15) - 실제 PostgreSQL과 Redis 위에서 가짜 IdP로 돈다.
+ * 음성 저장 선택 동의 (KAN-269, 명세서 §3.1, §3.15) - 실제 PostgreSQL 위에서 가짜 IdP로 돈다.
  * <p>
  * 본다: 앱은 계정에, 웹 익명은 세션에 동의가 남는다. 동의하지 않아도 세션은 만들어진다. 업로드가 쓰는 판정
  * ({@link VoiceConsents})이 익명 세션은 세션의 동의를, 계정 세션은 지금 계정의 동의를 본다. 대응표
  * ({@link TrainingVoiceOwners})는 세션마다 한 행이다. S3 쪽 규약은 {@code S3TrainingSampleStoreTest}가 본다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 @ExtendWith(OutputCaptureExtension.class)
 class VoiceConsentApiTest extends IntegrationTest {

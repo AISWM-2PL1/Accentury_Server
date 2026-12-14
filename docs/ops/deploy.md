@@ -52,6 +52,10 @@ scripts/publish-share-assets.sh staging     # 또는 prod
 
 **apply가 먼저, 그 파라미터를 읽는 코드를 실은 이미지 배포는 그다음이다.** 이미지 배포 파이프라인은 현재 태스크 정의를 복사해 image만 바꾸므로, apply로 태스크 정의에 새 secret이 들어가기 전에 그 코드가 배포되면 `DeploymentConfigGuard`가 누락으로 기동을 세우고 파이프라인이 자동 롤백한다(KAN-132 Codex 리뷰 P1, `ACCENTURY_RESULT_ASSETBASEURL`이 첫 사례). 필수 SSM 파라미터를 더하는 변경은 전부 같은 순서다.
 
+### 필수 SSM 파라미터를 뺄 때의 순서
+
+**더할 때의 반대다. 그 파라미터를 더 읽지 않는 이미지 배포가 먼저, 파라미터를 지우는 apply는 그다음이다.** 옛 이미지는 `DeploymentConfigGuard`가 그 파라미터를 필수로 보므로, apply가 먼저 태스크 정의에서 secret을 빼면 옛 이미지 태스크가 기동하지 못한다. 그 apply 뒤로는 그 파라미터를 필수로 보던 이미지로 되돌리지 않는다. KAN-382의 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PASSWORD`가 첫 사례다 ([secrets-ssm.md](secrets-ssm.md) "ElastiCache 제거 순서").
+
 ## 이미지 배포 파이프라인과 롤백 (KAN-128)
 
 `.github/workflows/deploy.yml`(Actions 이름 "Image Deploy")이 한다. 승격 모델이라 이미지는 Dev 푸시에서 한 번만 만들고, 러너 검증을 통과한 그 SHA를 prod가 고르기만 한다. 2026-12까지는 검증을 staging 반영과 스모크가 했고, staging을 없앤 뒤(KAN-372) GitHub 러너 안으로 옮겼다(KAN-376).
@@ -98,7 +102,7 @@ Dev 푸시의 `verify` job이 방금 ECR에 올린 두 이미지를 다시 받�
 
 | 검증 | 하는 일 | 스크립트 |
 | --- | --- | --- |
-| compose 풀스택 스모크 | 올린 backend 이미지와 가짜 엔진 AI, PostgreSQL 16, Redis 7을 루트 `docker-compose.yml`로 띄우고 `scripts/e2e_smoke.py`를 돌린다. Flyway와 Hibernate validate, Redis, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지를 본다 | `scripts/compose-smoke.sh` (`BACKEND_IMAGE`를 주면 `scripts/compose-smoke.backend-image.yml` 오버레이로 그 이미지를 쓴다) |
+| compose 풀스택 스모크 | 올린 backend 이미지와 가짜 엔진 AI, PostgreSQL 16을 루트 `docker-compose.yml`로 띄우고 `scripts/e2e_smoke.py`를 돌린다. Flyway와 Hibernate validate, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지를 본다 | `scripts/compose-smoke.sh` (`BACKEND_IMAGE`를 주면 `scripts/compose-smoke.backend-image.yml` 오버레이로 그 이미지를 쓴다) |
 | 실모델 ai 기동 | 올린 ai 이미지를 운영과 같은 메모리 상한 3GiB(swap 없음)와 내부 호출 토큰 필수로 띄워 워밍업을 마치고 `/internal/v0/health`가 200 UP이 될 때까지 기다린다(최대 600초). 걸린 시간, 그때 메모리, 최대 메모리(cgroup `memory.peak`)를 실행 요약에 남긴다 | `scripts/ai-image-check.sh` |
 
 PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke` job이 backend와 가짜 AI를 소스에서 빌드해 `scripts/compose-smoke.sh`를 부른다. AWS 자격 증명이 필요 없어 Dependabot PR에서도 돌고, Dev 룰셋의 required check다. 병합 전에는 소스로, 병합 뒤에는 올린 이미지로 같은 시나리오를 두 번 보는 셈이다.
@@ -107,7 +111,7 @@ PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke
 
 | 못 보는 것 | 비고 |
 | --- | --- |
-| 실제 IAM 권한, SSM 값, ElastiCache TLS와 인증 | backend는 필수 설정이 빠지면 기동을 거부하고(`DeploymentConfigGuard`) 반영이 자동 롤백된다 |
+| 실제 IAM 권한, SSM 값, RDS 연결(서버 인증서 검증, Secrets Manager 자격 증명) | backend는 필수 설정이 빠지면 기동을 거부하고(`DeploymentConfigGuard`) 반영이 자동 롤백된다 |
 | CloudFront와 WAF 동작 | prod 스모크가 WAF 예외 경로 하나를 확인한다 |
 | AI 호스트 부팅 스크립트와 EC2 위의 compose | 반영은 한 대씩 reload하고 docker healthcheck와 대상 그룹 healthy를 기다린다 |
 | 실모델 채점 정확도 | 러너는 기동과 워밍업까지만 본다. 계약 스위트 자동 실행은 KAN-380에서 한다 |

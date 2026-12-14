@@ -398,9 +398,9 @@ class LogMaskingTest extends IntegrationTest {
         // 카카오와 네이버 SDK 토큰은 모양이 정해져 있지 않아 이름 말고는 잡을 길이 없다.
         String masked = LogMasking.mask("""
                 {"provider": "KAKAO", "accessToken": "kakao-opaque-1234", "idToken": "opaque-5678",
-                 "refreshToken": "opaque-9012"} ACCENTURY_AUTH_JWTSECRET=jwt-secret-value SPRING_DATA_REDIS_PASSWORD=redis-pass""");
+                 "refreshToken": "opaque-9012"} ACCENTURY_AUTH_JWTSECRET=jwt-secret-value""");
 
-        for (String secret : new String[]{"kakao-opaque-1234", "opaque-5678", "opaque-9012", "jwt-secret-value", "redis-pass"}) {
+        for (String secret : new String[]{"kakao-opaque-1234", "opaque-5678", "opaque-9012", "jwt-secret-value"}) {
             assertFalse(masked.contains(secret), masked);
         }
         // 응답 필드 accessTokenExpiresInSec은 이름이 accessToken으로 시작해도 값이 아니다 - 걸리면 안 된다.

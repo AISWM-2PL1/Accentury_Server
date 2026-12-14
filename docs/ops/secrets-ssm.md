@@ -7,11 +7,11 @@ backend와 ai 컨테이너의 환경 변수(SSM Parameter Store `/accentury/{env
 - [`infra/modules/config/`](../../infra/modules/config) - backend와 ai용 SSM 파라미터 전부 (`main.tf`, 출력 `parameter_names`, `ai_parameter_names`)
 - [`infra/modules/fargate/main.tf`](../../infra/modules/fargate/main.tf) - 태스크 정의 secrets, 실행 역할 허용 목록, 태스크 역할의 S3 PutObject
 - [`infra/modules/ai-host/main.tf`](../../infra/modules/ai-host/main.tf) - ai 호스트 역할의 SSM 읽기, precondition
-- [`infra/modules/data/`](../../infra/modules/data) - ElastiCache Redis와 AUTH 토큰
+- [`infra/modules/data/`](../../infra/modules/data) - RDS와 관리형 마스터 시크릿 (`SPRING_DATASOURCE_URL`의 재료)
 - [`infra/bootstrap/voice.tf`](../../infra/bootstrap/voice.tf), [`infra/bootstrap/audit.tf`](../../infra/bootstrap/audit.tf) - 음성 전용 버킷, CloudTrail 데이터 이벤트
 - [`.github/workflows/e2e-smoke.yml`](../../.github/workflows/e2e-smoke.yml), [`scripts/e2e_smoke.py`](../../scripts/e2e_smoke.py) - 원격 스모크
 - `backend/src/main/java/app/accentury/backend/common/DeploymentConfigGuard.java` - 기동 가드, `SsmEnvironmentBindingTest`가 config 모듈과 이름을 대조한다
-- `backend/src/main/resources/application-deploy.yml` - JDBC wrapper, Redis TLS
+- `backend/src/main/resources/application-deploy.yml` - JDBC wrapper
 
 실증 기록은 [docs/wiki/infra-history.md](../wiki/infra-history.md)의 KAN-242, KAN-171, KAN-269 항목, 결정 경위는 [docs/wiki/infra-decisions.md](../wiki/infra-decisions.md)에 있다.
 
@@ -31,12 +31,12 @@ backend와 ai 컨테이너의 환경 변수(SSM Parameter Store `/accentury/{env
 
 ## 파라미터 전체 목록
 
-backend 몫은 staging 28개, prod 29개다 (`modules/config/outputs.tf`의 `parameter_names`). 고정 26개에 음성 저장 2개(두
+backend 몫은 staging 26개, prod 27개다 (`modules/config/outputs.tf`의 `parameter_names`). 고정 24개에 음성 저장 2개(두
 환경 `training_bucket_enabled = true`)가 붙고, prod는 번역 기록 버킷 1개(`translation_records_enabled = true`)가 더 붙는다.
 여기에 파이프라인이 쓰는 `IMAGE_TAG`와 ai 호스트 전용 하위 경로 2개가 따로 있다.
 
 "가드"는 `deploy` 프로파일에서 값이 없으면 backend가 기동을 세우는 파라미터다 (`DeploymentConfigGuard`). 아래 표에서
-16개다. 자리 표시 값도 "값이 있다"로 통과한다.
+14개다. 자리 표시 값도 "값이 있다"로 통과한다.
 
 | `/accentury/{env}/` 아래 | 값 (출처) | 타입 | 가드 | 읽는 쪽, 비고 |
 | --- | --- | --- | --- | --- |
@@ -57,8 +57,6 @@ backend 몫은 staging 28개, prod 29개다 (`modules/config/outputs.tf`의 `par
 | `ACCENTURY_SHARE_KAKAOADMINKEY` | 카카오 앱 Admin 키. 자리 표시 값으로 만들고 apply 뒤 넣는다 (KAN-164) | SecureString | 필수 | 두 환경 같은 값. 아래 "재구축 뒤 넣는 시크릿". |
 | `ACCENTURY_FEEDBACK_SLACKWEBHOOKURL` | `#feedback` 채널 Incoming Webhook URL. 자리 표시 값으로 만들고 apply 뒤 넣는다 (KAN-211) | SecureString | 선택 | 없거나 자리 표시 값이면 알림만 끈다. 두 환경 같은 값. |
 | `ACCENTURY_AUTH_JWTSECRET` | ephemeral 난수 64자 영숫자, write-only (KAN-223, KAN-242) | SecureString | 필수 | Access JWT(HS256) 서명 키. |
-| `SPRING_DATA_REDIS_HOST` | data 모듈 출력 (ElastiCache 주소) | String | 필수 | |
-| `SPRING_DATA_REDIS_PASSWORD` | data 모듈의 AUTH 토큰 (`random_password`, state에 남는다) | SecureString | 필수 | 아래 "Redis AUTH 토큰은 state에 남는다". |
 | `ACCENTURY_AUTH_GOOGLECLIENTID` | tfvars `auth_google_client_id` (서버용 웹 OAuth 클라이언트 ID) | String | 필수 | |
 | `ACCENTURY_AUTH_APPLEBUNDLEID` | tfvars `auth_apple_bundle_id` | String | 필수 | |
 | `ACCENTURY_AUTH_KAKAOAPPID` | tfvars `auth_kakao_app_id` (숫자 앱 ID) | String | 필수 | |
@@ -77,7 +75,7 @@ backend 몫은 staging 28개, prod 29개다 (`modules/config/outputs.tf`의 `par
 
 | 주체 | 읽을 수 있는 것 |
 | --- | --- |
-| backend 실행 역할 | 자기 환경 `parameter_names`(staging 28, prod 29)의 `ssm:GetParameters`만. `/ai` 하위 경로는 못 읽는다 |
+| backend 실행 역할 | 자기 환경 `parameter_names`(staging 26, prod 27)의 `ssm:GetParameters`만. `/ai` 하위 경로는 못 읽는다 |
 | backend 태스크 역할 | 자기 환경 RDS 마스터 시크릿 1개의 `GetSecretValue` (SSM 없음) |
 | ai 호스트 역할 | `/accentury/{env}/ai`, `/accentury/{env}/ai/*`, `/accentury/{env}/IMAGE_TAG` 셋만. 같은 역할의 `AmazonSSMManagedInstanceCore`가 `ssm:GetParameter`, `ssm:GetParameters`를 `*`에 허용하지만, 인라인 정책의 `DenyOtherParameters`가 이 세 경로 밖의 `ssm:GetParameter*`(GetParameter, GetParameters, GetParametersByPath, GetParameterHistory)를 명시 Deny로 막는다. AWS 퍼블릭 파라미터(`/aws/service/*`)도 호스트에서는 막힌다. ai-ami 빌드 역할과 같은 꼴이다 |
 
@@ -197,7 +195,7 @@ apply 동안에만 만들고, SSM 파라미터에는 write-only 인자(`value_wo
    **ai 먼저, backend 다음**이 내부 호출 토큰에 맞는 순서다 - 그 사이 backend 호출은 401로 끊겨 회로가 열렸다가 닫힌다.
    관리자 토큰과 JWT 키만 바꿨다면 ai reload는 필요 없지만 같은 실행으로 해도 된다.
 3. 스모크 통과를 확인한다. JWT 키를 바꿨다면 앱은 다음 요청에서 401을 받고 refresh로 새 Access를 받는다 (그 순간까지
-   발급된 Access, 최대 30분이 무효가 된다. Refresh는 Redis라 영향이 없다).
+   발급된 Access, 최대 30분이 무효가 된다. Refresh는 서명 키를 쓰지 않아 영향이 없다).
 
 버전 숫자는 두 환경이 같은 모듈에서 읽는다. staging만 apply한 동안 prod plan에는 파라미터 갱신이 남는데, prod도 회전해야
 한다는 표시다. 같은 순서로 prod에서 한 번 더 밟는다.
@@ -215,21 +213,6 @@ terraform state pull | jq '.resources[] | select(.module=="module.config" and .t
 ```
 
 `value`가 비어 있고(`""`) `has_value_wo`가 `true`면 된다.
-
-### Redis AUTH 토큰은 state에 남는다 (위험 수용)
-
-aws provider 6.61.0의 `aws_elasticache_replication_group`에는 write-only 인자가 없다. 복제 그룹 자체가 `auth_token`을 state에
-두므로 SSM 쪽만 write-only로 바꿔도 의미가 없다. Redis는 사설 서브넷에 있고 redis-sg가 backend-sg의 6379만 받으므로, 토큰을
-알아도 VPC 안의 backend 자리에 있지 않으면 쓸 수 없다. provider에 write-only 인자가 생기면 같은 방식으로 옮긴다.
-
-회전은 세 단계다. `ROTATE`는 새 토큰을 더하되 옛 토큰도 계속 받으므로, 유출 대응이라면 **마지막 단계를 빼먹으면 옛 토큰이
-살아 있다.**
-
-1. `terraform apply -replace='module.data.random_password.redis_auth_token'` - 새 토큰이 더해지고 옛 토큰도 받는다. 떠 있는
-   태스크가 끊기지 않는다.
-2. backend 태스크를 새로 띄워(`--force-new-deployment`) 전부 새 토큰을 쓰게 한다.
-3. `modules/data`의 `auth_token_update_strategy`를 `"SET"`으로 바꿔 apply하면 옛 토큰이 폐기된다. 그다음 `"ROTATE"`로
-   되돌려 다시 apply한다 - 다음 교체가 또 무중단이 되게.
 
 ### state 버킷 (bootstrap)
 
@@ -357,15 +340,15 @@ HTTPS 443을 이미 전체로 열어 두어(`modules/network`의 `backend_https_
 
 **한도.** Gemini 무료 등급 한도는 RPM 15, RPD 500이고 프로젝트 전체 몫이다 (2026-10-15 AI Studio 확인). 한 계정이 다 쓰지
 못하게 backend가 성공한 번역을 계정당 하루 5건까지만 받고 6번째부터 LLM 없이 429 `TRANSLATION_DAILY_LIMIT_EXCEEDED`를
-돌려준다. 두 방향이 한 한도를 쓴다 (2026-11-04 결정 - 방향별로 나누면 계정당 10건이 되어 한도 산정 전제가 바뀐다). 카운터는 Redis 키 `trq:{userId}:{yyyyMMdd}`이고 한국 시각 자정에 바뀐다 (코드 상수 `DAILY_LIMIT`).
+돌려준다. 두 방향이 한 한도를 쓴다 (2026-11-04 결정 - 방향별로 나누면 계정당 10건이 되어 한도 산정 전제가 바뀐다). 카운터는 DB `translation_quota` 테이블에서 계정과 날짜(한국 시각)마다 한 행의 `used`이고, 한국 시각 자정에 새 행으로 센다 (코드 상수 `DAILY_LIMIT`). 지난 행은 아래 "만료 행 정리"가 지운다.
 
-성공만 세면 LLM이 거절하는 문장의 반복이 걸리지 않으므로 LLM을 부른 호출 수도 계정당 하루 20번으로 막는다 (Redis 키
-`trc:{userId}:{yyyyMMdd}`, 코드 상수 `DAILY_CALL_LIMIT`, KAN-322). 결과가 422나 503이어도 호출 수는 돌려주지 않고, 넘으면
+성공만 세면 LLM이 거절하는 문장의 반복이 걸리지 않으므로 LLM을 부른 호출 수도 계정당 하루 20번으로 막는다 (같은 행의
+`calls`, 코드 상수 `DAILY_CALL_LIMIT`, KAN-322). 결과가 422나 503이어도 호출 수는 돌려주지 않고, 넘으면
 같은 429에 문구만 「오늘 번역 요청 횟수(20회)」로 다르다. 200 응답의 `remaining`은 남은 성공 칸과 남은 호출 수 가운데
 작은 쪽이다. 요청은 계정당 분당 6회까지이고 넘으면 429 `RATE_LIMITED`다 (`accentury.translation.rate-limit-per-minute`,
 태스크별로 세므로 태스크 3대면 분당 18회까지 풀린다). 엣지의 WAF 10번 규칙도 이 경로를 센다.
 
-Redis 장애면 번역도 503 `TRANSLATION_UNAVAILABLE`이다. 분당 한도에 잠깐 닿는 정도를 허용하려면 monitoring 모듈의
+DB 장애로 한도 카운터를 읽거나 쓰지 못하면 번역도 503 `TRANSLATION_UNAVAILABLE`이다. 분당 한도에 잠깐 닿는 정도를 허용하려면 monitoring 모듈의
 `translation_quota_exhausted_threshold`를 올린다.
 
 **apply와 배포의 순서 제약이 없다.** 키는 가드 밖이라 키가 없거나 자리 표시 값인 backend는 번역만 503이고 기동 로그에
@@ -379,36 +362,35 @@ Redis 장애면 번역도 503 `TRANSLATION_UNAVAILABLE`이다. 분당 한도에 
 이유로 prod 환경 스택의 `terraform destroy`도 이 버킷에서 실패한다. 객체 본문에는 계정 ID가 없고 대체 ID만 있다. 대체
 ID와 계정의 대응표는 DB `translation_subject`이고 탈퇴가 그 행을 지운다.
 
-## 앱 계정 인증 - Redis, JWT 키, IdP 값 (KAN-223)
+## 앱 계정 인증 - 토큰 테이블, JWT 키, IdP 값 (KAN-223)
 
 앱(Android, iOS)의 소셜 로그인(명세서 §3.9~§3.13)이 쓰는 인프라다. 웹은 익명이라 아무것도 쓰지 않는다.
 
 | 무엇 | 어디 | 값의 출처 |
 | --- | --- | --- |
-| Refresh 토큰 저장소 ElastiCache Valkey 7.2 (`cache.t4g.micro` 1노드, TLS, 저장 암호화, AUTH 토큰) | `modules/data`, SG는 `modules/network`의 redis-sg(backend-sg의 6379만) | Terraform |
-| `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PASSWORD`(SecureString), `ACCENTURY_AUTH_JWTSECRET`(SecureString) | `modules/config` | Terraform (data 모듈 출력, 난수) |
+| Refresh 토큰과 게스트 발급 상한 카운터 (RDS의 `refresh_token`, `guest_issue_quota` 테이블) | `backend/src/main/resources/db/migration/V23__refresh_token_and_quota.sql` | backend Flyway (KAN-382) |
+| `ACCENTURY_AUTH_JWTSECRET`(SecureString) | `modules/config` | Terraform (난수) |
 | `ACCENTURY_AUTH_GOOGLECLIENTID`, `ACCENTURY_AUTH_APPLEBUNDLEID`, `ACCENTURY_AUTH_KAKAOAPPID`, `ACCENTURY_AUTH_NAVERCLIENTID`(String) | `modules/config` | tfvars (IdP 콘솔, KAN-224, KAN-243) |
 | `ACCENTURY_AUTH_NAVERCLIENTSECRET`(SecureString, write-only) | `modules/config` | apply 뒤 `put-parameter` (KAN-243) |
 | `ACCENTURY_AUTH_APPLETEAMID`, `ACCENTURY_AUTH_APPLEKEYID`(String) | `modules/config` | tfvars (KAN-241) |
 | `ACCENTURY_AUTH_APPLEPRIVATEKEY`(SecureString, write-only) | `modules/config` | apply 뒤 `put-parameter` (KAN-241) |
 
-**가드 필수 파라미터를 더하는 변경은 apply가 코드 배포보다 먼저다** (KAN-132와 같은 규칙). Redis 2, JWT, IdP 3, 네이버
-2가 가드 목록이라, 파라미터 없이 새 이미지가 뜨면 태스크가 기동하지 못하고 롤링 배포가 멈춘다. 환경마다:
+**가드 필수 파라미터를 더하는 변경은 apply가 코드 배포보다 먼저다** (KAN-132와 같은 규칙). JWT, IdP 3, 네이버 2가
+가드 목록이라, 파라미터 없이 새 이미지가 뜨면 태스크가 기동하지 못하고 롤링 배포가 멈춘다. 환경마다:
 
-1. `terraform apply` - ElastiCache 생성은 다른 자원보다 오래 걸린다(수 분 이상). 태스크 정의의 secrets도 이때 늘어나므로
+1. `terraform apply` - 태스크 정의의 secrets가 이때 늘어나므로
    backend 서비스가 새 리비전으로 한 번 롤링된다 (옛 이미지는 새 환경 변수를 무시하므로 문제가 없다).
 2. 이미지 배포 (KAN-128 파이프라인).
 3. 확인 - backend 로그에 기동 실패가 없는지 본다. 가짜 IdP는 배포에서 켤 수 없으므로(`AuthConfig`가 기동을 막는다) 실제
    IdP 토큰이 있어야 로그인 실증이 된다. 그 전에는 `POST /v0/auth/refresh`에 아무 `rt_` 토큰을 보내 401
-   `AUTH_REFRESH_INVALID`가 오는지로 Redis 연결을 본다 - 503 `AUTH_STORE_UNAVAILABLE`이면 Redis에 닿지 못한 것이다 (SG,
-   TLS, AUTH 토큰 순으로 본다).
+   `AUTH_REFRESH_INVALID`가 오는지로 토큰 테이블 조회를 본다 - 503 `AUTH_STORE_UNAVAILABLE`이면 DB 호출이 실패한 것이다.
 
-**게스트 계정.** 게스트 발급(`POST /v0/auth/guest`, 명세서 §3.21)은 IdP 값이 필요 없고 같은 Redis만 쓴다. 발급 상한은
-Redis 키 `gq:{IP의 HMAC-SHA256}:{yyyyMMdd}`로 IP당 하루 10개를 세고(코드 상수 `GUEST_DAILY_LIMIT_PER_IP`) 다음 날 한국 시각
-01시에 만료된다. IPv6는 앞 64비트를 한 IP로 센다. HMAC의 키는 `ACCENTURY_AUTH_JWTSECRET`에서 끌어내므로 시크릿을 따로 두지
+**게스트 계정.** 게스트 발급(`POST /v0/auth/guest`, 명세서 §3.21)은 IdP 값이 필요 없고 DB만 쓴다. 발급 상한은
+`guest_issue_quota` 테이블에서 IP의 HMAC-SHA256과 날짜(한국 시각)마다 한 행으로 IP당 하루 10개를 세고(코드 상수
+`GUEST_DAILY_LIMIT_PER_IP`) 행은 다음 날 한국 시각 01시에 만료된다. IPv6는 앞 64비트를 한 IP로 센다. HMAC의 키는 `ACCENTURY_AUTH_JWTSECRET`에서 끌어내므로 시크릿을 따로 두지
 않고, JWT 키를 회전하면 그날의 카운터가 새로 시작한다. 배포 환경에서 실제 IdP 토큰 없이 토큰 발급부터 번역까지를 실증할 수 있는 경로이기도 하다. 정리 잡
-(`GuestAccountRetention`)은 6시간마다 Redis의 `rtuser:{계정 id}`가 없는 게스트 계정을 탈퇴와 같은 절차로 지운다. Redis
-노드를 새로 만들면 Refresh가 전부 사라지므로 그때까지의 게스트 계정은 다음 회차에 전부 파기된다.
+(`GuestAccountRetention`)은 기동 65분 뒤부터 6시간마다 `refresh_token` 테이블에 만료되지 않은 행이 없는 게스트 계정을
+탈퇴와 같은 절차로 지운다.
 
 **IdP String 값.** 콘솔에서 받기 전까지 자리 표시 값(`unset-put-parameter-after-apply`, 변수 기본값)이고 그동안 그 IdP
 로그인만 401 `AUTH_IDP_TOKEN_INVALID`다. 기동과 다른 IdP, 익명 응시는 영향이 없다. 값을 받으면 환경의 `terraform.tfvars`에
@@ -439,15 +421,34 @@ auth_apple_key_id  = "<Key ID 10자>"
 세 파라미터는 가드 밖이라 순서 제약이 없다. 하나라도 자리 표시 값인 동안 backend는 기동 때 `애플 토큰 revoke 미설정` WARN을
 한 번 남기고, 애플 계정의 탈퇴는 revoke 없이 성공한다(탈퇴 때마다 `애플 토큰 revoke 건너뜀` WARN).
 
-**키 재발급.** JWT 서명 키는 위 "시크릿 회전"(`local.jwt_secret_version`), Redis AUTH 토큰은 위 "Redis AUTH 토큰은 state에
-남는다"의 세 단계다.
+**키 재발급.** JWT 서명 키는 위 "시크릿 회전"(`local.jwt_secret_version`)이다.
 
-**Redis가 죽거나 교체되면.** 로그인, refresh, 로그아웃, 번역만 503이고 익명 응시와 헬스체크는 멀쩡하다 - Redis는 backend
-health 판정에서 뺐다 (`management.health.redis.enabled: false`, **넣으면 ALB가 태스크를 전부 뺀다**). 노드를 새로 만들면
-저장된 Refresh가 사라져 앱 사용자가 한 번씩 다시 로그인한다. 그 이상의 손실이 없어 스냅샷을 두지 않는다.
+**만료 행 정리 (KAN-382).** `refresh_token`, `guest_issue_quota`, `translation_quota`는 행마다 `expires_at`이 있다.
+`refresh_token`은 읽을 때도 만료가 지난 행을 없는 것으로 보고, 두 카운터 표는 KST 날짜가 키라 하루가 바뀌면 새 행으로 센다.
+실제 삭제는 `ExpiredRowSweeper`가 기동 7분 뒤부터 10분마다 한다. 태스크마다 돌지만 같은 행을 지우는 것이라 겹쳐도 해가 없다.
+별도 저장소가 없어 따로 드는 비용도 없다. 토큰 표 호출이 실패하면 refresh와 게스트 발급은 503 `AUTH_STORE_UNAVAILABLE`이고,
+번역은 한도를 셀 수 없어 503 `TRANSLATION_UNAVAILABLE`이다. DB 전체가 죽으면 로그인, 로그아웃, 번역은 그보다 먼저 계정
+조회에서 실패한다(500). 어느 쪽이든 401은 아니라 앱이 로그아웃하지 않는다.
 
-**비용.** `cache.t4g.micro` 1노드, 환경당 1개다 (스냅샷 없음). 월 금액은 apply 전에 AWS 요금표(서울 리전 온디맨드)로
-확인한다.
+**ElastiCache 제거 순서 (KAN-382, 2026-12).** 이 세 가지는 2026-12까지 ElastiCache(Valkey 7.2)에 있었다. 지우는 순서는
+필수 SSM 파라미터를 더할 때의 반대로, 이미지가 먼저다 ([deploy.md](deploy.md) "필수 SSM 파라미터를 뺄 때의 순서").
+
+1. DB만 쓰는 새 이미지를 Release로 배포한다. 옛 태스크가 내려간 직후 운영자가 일회성 이전 스크립트
+   (`scripts/valkey-to-postgres.py`, 준비와 실행은 파일 머리 주석)로 Valkey의 `rt` 키(자기 `rtfam` 집합에 든 것만)와
+   그날의 `gq`, `trq`, `trc`를 DB로 옮긴다. 배포 전에 같은 스크립트를 dry-run으로 돌려 접속을 미리 확인한다. 게스트 정리 잡의
+   첫 회차(기동 65분 뒤) 전에 끝내야 살아 있는 게스트 계정이 파기되지 않으므로, 기동 50분 안에 끝내지 못하면 옛 이미지로
+   롤백한다. 새 태스크가 뜬 뒤 이전이 끝날 때까지 refresh한 사용자는 401로 로그아웃될 수 있고, 그사이 새 이미지에서 한
+   로그아웃은 이전이 되살릴 수 있다. 스크립트는 다시 돌리지 않는다.
+2. 새 이미지가 2~3일 안정된 것을 본 뒤 prod에서 `terraform apply`한다. plan에는 ElastiCache 복제 그룹, 파라미터 그룹,
+   서브넷 그룹, AUTH 토큰(`random_password`), redis-sg와 그 규칙 2개, `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PASSWORD`의
+   삭제와, 두 secret이 빠진 태스크 정의 새 리비전, 서비스 갱신, 실행 역할 정책 갱신만 나와야 한다. 서비스는 새 리비전으로 한
+   번 롤링된다.
+3. 1과 2 사이에는 prod plan에 이 삭제가 보이므로, 다른 인프라 apply는 `-target`으로 한다.
+4. 2 전에는 옛 이미지로 되돌릴 수 있다. V23은 테이블을 더하기만 해서 옛 이미지가 그대로 돌고 Valkey를 쓴다. 다만 배포 뒤
+   한 번이라도 refresh한 사용자(Access가 30분이라 쓰고 있던 사용자 대부분)는 새 이미지가 DB에 낸 토큰을 들고 있어 옛
+   이미지에서 401을 받고 로그아웃되며, 그중 게스트는 돌아올 수단이 없어 계정을 잃는다. 새 이미지에서 한 로그아웃과 폐기는
+   Valkey에 없으므로 되돌리면 그 전 토큰이 다시 살아난다. 그래서 롤백은 배포 직후의 문제에만 쓴다. **2 뒤에는 KAN-382 이전
+   이미지로 되돌리지 않는다.** 옛 이미지는 가드가 두 Redis 파라미터를 필수로 보고 Valkey도 없어 기동하지 못한다.
 
 ## 음성 전용 S3 (KAN-269)
 
@@ -508,7 +509,7 @@ aws s3 ls "s3://$(terraform output -raw training_bucket)/$(terraform output -raw
 `modules/config`가 만드는 이름이 계정에 이미 있으면 apply가 `ParameterAlreadyExists`로 실패한다 - `aws_ssm_parameter`는
 Terraform이 만들지 않은 값을 덮어쓰지 않는다. 손으로 만든 값이 있거나 state를 잃은 채 다시 적용하는 스택이면 같은 이름을
 import로 state에 흡수한다. 리소스 주소는 `module.config.aws_ssm_parameter.<이름>`이고 목록은 `modules/config/main.tf`의
-리소스 전부다 (고정 26개 + `training_bucket[0]`, `training_key_prefix[0]`, prod는 `translation_record_bucket[0]`).
+리소스 전부다 (고정 24개 + `training_bucket[0]`, `training_key_prefix[0]`, prod는 `translation_record_bucket[0]`).
 
 ```
 cd infra/envs/staging
@@ -520,7 +521,7 @@ for r in spring_profiles_active:SPRING_PROFILES_ACTIVE ai_base_url:ACCENTURY_ANA
          analysis_ai_timeout:ACCENTURY_ANALYSIS_AITIMEOUT analysis_processing_timeout:ACCENTURY_ANALYSIS_PROCESSINGTIMEOUT \
          analysis_dispatch_concurrency:ACCENTURY_ANALYSIS_DISPATCHCONCURRENCY \
          kakao_admin_key:ACCENTURY_SHARE_KAKAOADMINKEY feedback_slack_webhook_url:ACCENTURY_FEEDBACK_SLACKWEBHOOKURL \
-         jwt_secret:ACCENTURY_AUTH_JWTSECRET redis_host:SPRING_DATA_REDIS_HOST redis_password:SPRING_DATA_REDIS_PASSWORD \
+         jwt_secret:ACCENTURY_AUTH_JWTSECRET \
          google_client_id:ACCENTURY_AUTH_GOOGLECLIENTID apple_bundle_id:ACCENTURY_AUTH_APPLEBUNDLEID \
          kakao_app_id:ACCENTURY_AUTH_KAKAOAPPID naver_client_id:ACCENTURY_AUTH_NAVERCLIENTID \
          naver_client_secret:ACCENTURY_AUTH_NAVERCLIENTSECRET apple_team_id:ACCENTURY_AUTH_APPLETEAMID \

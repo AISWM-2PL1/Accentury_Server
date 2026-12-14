@@ -76,8 +76,8 @@ public class AuthService {
         IdpProfile profile = idpVerifiers.verify(credential);
         rejectUnderAge(profile);
 
-        // 계정 커밋 뒤에 Refresh를 발급한다 - 여기서 Redis가 죽으면(503) 계정 행만 남지만, 다음 시도가 재로그인으로 이어져
-        // 잃는 것이 없다. 순서를 뒤집으면 커밋 실패 때 주인 없는 Refresh가 Redis에 남는다.
+        // 계정 커밋 뒤에 Refresh를 발급한다 - 여기서 토큰 저장소가 실패하면(503) 계정 행만 남지만, 다음 시도가 재로그인으로
+        // 이어져 잃는 것이 없다. Refresh 행은 계정 FK를 걸므로 계정보다 먼저 남을 수 없다.
         Account account = findOrCreate(profile, request);
         String accessToken = accessTokens.issue(account.user().id());
         String refreshToken = refreshTokens.issue(account.user().id());
@@ -196,7 +196,7 @@ public class AuthService {
      * <p>
      * 순서: 분당 요청 제한(로그인과 한 통) → 동의 검사 → IP당 하루 상한 → 계정 만들기 → 토큰 발급. 동의가 없는 요청은
      * 하루 상한을 깎지 않고, 상한을 잡은 뒤 실패한 발급은 잡은 칸을 돌려준다. 계정을 커밋한 뒤에 Refresh를 내는 이유는
-     * 로그인과 같다 - 거기서 Redis가 죽으면 주인 없는 계정 행이 남는데, 그 행은 {@link GuestAccountRetention}이 걷어 간다.
+     * 로그인과 같다 - 거기서 토큰 저장소가 실패하면 주인 없는 계정 행이 남는데, 그 행은 {@link GuestAccountRetention}이 걷어 간다.
      *
      * @throws ApiException 400 {@code VALIDATION_FAILED}, {@code AUTH_CONSENT_REQUIRED} /
      *                      429 {@code RATE_LIMITED}, {@code AUTH_GUEST_LIMIT_EXCEEDED} / 503 {@code AUTH_STORE_UNAVAILABLE}
@@ -231,7 +231,7 @@ public class AuthService {
     }
 
     /**
-     * Refresh 회전 (§3.12). 회전은 Redis가 원자적으로 하고, 그 뒤에 계정이 살아 있는지 본다 - 사라졌으면 방금 만든 새
+     * Refresh 회전 (§3.12). 회전은 토큰 행을 잠근 DB 트랜잭션 하나로 하고, 그 뒤에 계정이 살아 있는지 본다 - 사라졌으면 방금 만든 새
      * 토큰까지 패밀리째 지우고 401이다.
      *
      * @throws ApiException 400 / 401 {@code AUTH_REFRESH_INVALID}, {@code AUTH_REFRESH_REUSED} / 429 / 503

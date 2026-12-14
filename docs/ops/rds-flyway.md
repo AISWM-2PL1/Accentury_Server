@@ -203,3 +203,6 @@ staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. �
   풀고, 새 앱이 보낸 시간 초과 답안은 이 열이 null인 행으로 남는다. 옛 이미지의 세트 완료는 답안 행의 보기를 늘 있다고 보고 찾으므로,
   그런 행이 있는 시도의 완료 요청이 매번 500으로 실패한다. 시간 초과 답안은 새 앱만 보내므로 앱 배포 전에는 그런 행이 없고 롤백해도
   된다. 행이 있는지는 `select count(*) from word_attempt_answer where choice_id is null`로 본다.
+- **V23(KAN-382)은 표만 더하므로 옛 이미지가 그대로 돈다.** 다만 옛 이미지는 Refresh 토큰과 한도 카운터를 Redis(ElastiCache)에서
+  읽으므로, ElastiCache를 지우는 인프라 apply 뒤에는 V23 이전 이미지로 되돌릴 수 없다. apply 전에 되돌려도 배포 뒤 refresh한
+  사용자는 모두 로그아웃되고 그중 게스트는 계정을 잃는다 ([secrets-ssm.md](secrets-ssm.md) "ElastiCache 제거 순서" 4).

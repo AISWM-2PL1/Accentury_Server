@@ -32,8 +32,8 @@ infra/
                       state 백엔드(S3), ECR 리포지토리 3개, GitHub OIDC 공급자, ECS 서비스 연결 역할,
                       음성 전용 버킷 accentury-voice-<계정>(voice.tf), CloudTrail과 GuardDuty(audit.tf)
   modules/
-    network/          VPC, 서브넷, 보안 그룹 6종(alb, backend, rds, redis, ai_alb, ai), 내부 호출용 프라이빗 DNS 영역
-    data/             RDS PostgreSQL 16, ElastiCache Valkey 7.2 복제 그룹 - Refresh 토큰과 번역 일일 한도
+    network/          VPC, 서브넷, 보안 그룹 5종(alb, backend, rds, ai_alb, ai), 내부 호출용 프라이빗 DNS 영역
+    data/             RDS PostgreSQL 16
     fargate/          backend ECS Fargate 서비스 - 클러스터, 태스크 정의, 서비스, 실행 역할과 태스크 역할, 로그 그룹, 목표 추적 오토스케일링 min 1 max 3
     ai-host/          ai 전용 EC2 - ASG(min 1 max 3), 내부 ALB, 부팅 자산 S3 버킷, 운영 compose, 기동 스크립트, systemd 유닛, egress 가드와 health 타이머
     ai-ami/           ai 호스트 사전 적재 AMI용 EC2 Image Builder 파이프라인. 쓰지 않아 두 환경 모두 꺼 두었다
@@ -66,7 +66,7 @@ diff -r infra/envs/staging infra/envs/prod
 ## 구성도
 
 요청은 위에서 아래로 한 줄로만 내려가고, 각 단계는 바로 앞 단계의 보안 그룹만 허용한다 (참조 사슬).
-인터넷에서 ALB, 8080, 8000, 5432, 6379에 직접 닿을 길이 없고, ai는 ai 내부 ALB만 8000으로 부를 수 있으며
+인터넷에서 ALB, 8080, 8000, 5432에 직접 닿을 길이 없고, ai는 ai 내부 ALB만 8000으로 부를 수 있으며
 backend는 요청마다 공유 시크릿 헤더를 싣는다.
 
 ```
@@ -104,38 +104,33 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   │   서비스 backend  태스크 1~3개(요청 수 목표 추적), 롤링 배포, 회로 차단기 + 자동 롤백          │
   │   태스크 정의 accentury-{env}-backend  0.5 vCPU / 2 GB, x86_64   │
   │   ┌──────────────┐  awsvpc ENI + 퍼블릭 IP                      │
-  │   │ backend :8080│ Spring Boot, secrets = SSM (staging 28개, prod 29개), 로그 → CloudWatch │
-  │   └──┬───┬───┬───┘  stopTimeout 120초, 회로 상태 지표              │
-  └──────┼───┼───┼────────────────────────────────────────────────┘
-         │   │   │ http://ai.accentury.internal:8000 (= ai 내부 ALB alias)
-         │   │   │ + X-Accentury-Internal-Token (ai-alb-sg: backend-sg만 8000)
-         │   │   ▼
-         │   │  내부 ALB accentury-{env}-ai-alb ── 대상 그룹 8000 (least_outstanding_requests)
-         │   │   │ (ai-sg: ai-alb-sg만 8000)
-         │   │   ▼
-         │   │  ┌──────────────────────────────────────────────────────┐
-         │   │  │ ai 호스트 EC2 c7i.large x86, ASG min 1 max 3             │
-         │   │  │   PROCESSING >= 10 이면 +1, <= 1 이면 -1               │
-         │   │  │   루트 40GiB, ai 컨테이너 mem_limit 3g                 │
-         │   │  │   iptables DOCKER-USER: 컨테이너 → VPC 밖 egress DROP  │
-         │   │  │   IMDSv2 hop limit 1, health 타이머 → CloudWatch       │
-         │   │  │   docker compose (docker-compose.ai.yml)               │
-         │   │  │   ┌────────────────┐                                   │
-         │   │  │   │ ai :8000        │ FastAPI 워커 1 + 실모델 워커 프로세스 1 │
-         │   │  │   └────────────────┘                                   │
-         │   │  └──────────────────────────────────────────────────────┘
-         │   │ 6379 TLS (redis-sg: backend-sg만)
-         │   ▼
-         │  ┌──────────────────────────────────────────────────────┐
-  사설   │  │ ElastiCache Valkey 7.2 cache.t4g.micro, 노드 1개          │
-  서브넷 │  │   Refresh 토큰, 번역 일일 한도                         │
-         │  └──────────────────────────────────────────────────────┘
+  │   │ backend :8080│ Spring Boot, secrets = SSM (staging 26개, prod 27개), 로그 → CloudWatch │
+  │   └──┬───────┬───┘  stopTimeout 120초, 회로 상태 지표              │
+  └──────┼───────┼────────────────────────────────────────────────┘
+         │       │ http://ai.accentury.internal:8000 (= ai 내부 ALB alias)
+         │       │ + X-Accentury-Internal-Token (ai-alb-sg: backend-sg만 8000)
+         │       ▼
+         │      내부 ALB accentury-{env}-ai-alb ── 대상 그룹 8000 (least_outstanding_requests)
+         │       │ (ai-sg: ai-alb-sg만 8000)
+         │       ▼
+         │      ┌──────────────────────────────────────────────────────┐
+         │      │ ai 호스트 EC2 c7i.large x86, ASG min 1 max 3             │
+         │      │   PROCESSING >= 10 이면 +1, <= 1 이면 -1               │
+         │      │   루트 40GiB, ai 컨테이너 mem_limit 3g                 │
+         │      │   iptables DOCKER-USER: 컨테이너 → VPC 밖 egress DROP  │
+         │      │   IMDSv2 hop limit 1, health 타이머 → CloudWatch       │
+         │      │   docker compose (docker-compose.ai.yml)               │
+         │      │   ┌────────────────┐                                   │
+         │      │   │ ai :8000        │ FastAPI 워커 1 + 실모델 워커 프로세스 1 │
+         │      │   └────────────────┘                                   │
+         │      └──────────────────────────────────────────────────────┘
          │ 5432 (rds-sg: backend-sg만)
-         ▼
+         ▼  사설 서브넷 x2 (AZ a, c)
   ┌──────────────────────────────────────────────────────────┐
   │ RDS PostgreSQL 16  db.t4g.micro, 단일 AZ, 백업 7일          │
   │   마스터 비밀번호 = Secrets Manager 관리형                 │
   │   스키마 = Flyway 마이그레이션                              │
+  │   Refresh 토큰, 게스트 발급 상한, 번역 일일 한도 테이블     │
   └──────────────────────────────────────────────────────────┘
 
 밖으로 거는 연결 (퍼블릭 서브넷 + 퍼블릭 IP라 NAT도 VPC 엔드포인트도 없다)
@@ -186,7 +181,7 @@ Terraform 입력의 차이는 `diff -r infra/envs/staging infra/envs/prod`가 �
 | RDS 엔드포인트 | `accentury-staging.<id>.ap-northeast-2.rds.amazonaws.com` | `accentury-prod.<id>...` | `SPRING_DATASOURCE_URL` (apply 후 output `rds_endpoint`) |
 | RDS 마스터 시크릿 | `rds!db-<staging uuid>` | `rds!db-<prod uuid>` | `SPRING_DATASOURCE_URL`의 `secretsManagerSecretId`, backend 태스크 역할 정책 |
 | SSM 경로 | `/accentury/staging/*` | `/accentury/prod/*` | backend 실행 역할 정책과 태스크 정의 secrets, ai 호스트 역할 정책과 기동 스크립트, backend 태스크 정의의 `IMAGE_TAG` 조회 |
-| backend secrets 개수 | 28개 | 29개 | prod만 `ACCENTURY_TRANSLATION_RECORDBUCKET`이 더 있다 (`modules/config/outputs.tf`의 `parameter_names`) |
+| backend secrets 개수 | 26개 | 27개 | prod만 `ACCENTURY_TRANSLATION_RECORDBUCKET`이 더 있다 (`modules/config/outputs.tf`의 `parameter_names`) |
 | RDS 삭제 보호, 최종 스냅샷 | 없음, 생략 | 켬, 남김 | `db_deletion_protection`, `db_skip_final_snapshot` |
 | 배포 역할 ECR push | 허용 | 불가 | `ci_image_push` - `modules/deploy` image-deploy 정책 (승격 모델) |
 | 번역 기록 S3 | 끔 | 켬 | `translation_records_enabled` - 버킷 `accentury-translator-prompt-<계정>`(prevent_destroy), 태스크 역할 PutObject, SSM `ACCENTURY_TRANSLATION_RECORDBUCKET` |
