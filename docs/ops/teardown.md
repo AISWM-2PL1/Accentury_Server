@@ -16,7 +16,7 @@
 
 - Terraform >= 1.11. S3 네이티브 잠금 `use_lockfile`은 1.10부터, write-only 인자 `value_wo`는 1.11부터다. envs는
   `required_version = ">= 1.11.0"`, bootstrap은 `">= 1.10.0"`이다. DynamoDB 잠금 테이블은 필요 없다.
-- AWS CLI 프로파일(accentury-cli, ap-northeast-2). Terraform 실행용이다. 배포 파이프라인은 이 프로파일이 아니라 GitHub
+- AWS CLI 프로파일(관리자 IAM 사용자 accentury_admin의 키, ap-northeast-2). Terraform 실행용이다. 배포 파이프라인은 이 프로파일이 아니라 GitHub
   OIDC 역할을 쓴다 (KAN-127, [github.md](github.md)).
 - 선행 완료 상태: Route 53 호스팅 영역과 ACM 인증서 2장 (KAN-119). us-east-1 인증서는 CloudFront 뷰어 구간, 서울 인증서는
   ALB 오리진 구간(KAN-125)에 쓴다. 셋 다 Terraform이 소유하지 않고 data 소스로 조회만 한다. destroy에도 지워지지 않는다.
@@ -75,17 +75,22 @@ terraform apply
 | --- | --- |
 | `accentury-tfstate-<account_id>` 버킷 | 버전 관리, 암호화, 퍼블릭 차단, 이전 버전 30일 만료, TLS 강제 정책 (KAN-242). `prevent_destroy` |
 | 음성 전용 버킷 `accentury-voice-<account_id>` | KAN-269. 버전 관리, 암호화, 퍼블릭 차단, 만료 규칙 없음, TLS 강제와 객체 읽기 주체 제한 정책. `prevent_destroy`, `force_destroy` 없음. envs/*가 이 버킷에 쓰므로 bootstrap apply가 먼저다 ([secrets-ssm.md "음성 전용 S3"](secrets-ssm.md#음성-전용-s3-kan-269)) |
-| ECR `accentury/backend`, `accentury/ai`, `accentury/ai-model` | IMMUTABLE. 라이프사이클: 태그 없는 이미지 1일, 최근 50개 유지. 롤백이 이전 SHA를 다시 당기므로 최근 이미지가 남아 있어야 한다 |
+| ECR `accentury/backend`, `accentury/ai`, `accentury/ai-model` | IMMUTABLE. 라이프사이클: 태그 없는 이미지 1일. backend와 ai는 `verified-` 태그가 붙은 이미지 최근 20개(빌드 20번)를 남기고, 그 밖의 태그 있는 이미지는 모든 이미지를 센 최근 10개 항목 안에 들 때만 남긴다. ai-model은 다시 만들 수 없어 개수로 지우지 않는다. 롤백이 이전 SHA를 다시 당기므로 prod 이미지와 그 직전 이미지가 남아 있어야 한다 |
 | GitHub Actions OIDC 공급자 `token.actions.githubusercontent.com` | KAN-127. 계정에 1개뿐이라 여기서 만든다. envs/*의 deploy 모듈이 data 소스로 조회하므로 bootstrap apply가 먼저다 |
 | ECS 서비스 연결 역할 `AWSServiceRoleForECS` | KAN-165. 계정에 1개뿐이다. 없으면 envs apply의 클러스터 생성이 실패한다 |
 | `AWSServiceRoleForApplicationAutoScaling_ECSService` | KAN-168. 같은 이유다. 없으면 envs apply의 scalable target 등록이 실패한다 |
 | CloudTrail trail `accentury-account-audit`, 로그 버킷 `accentury-cloudtrail-<account_id>`, GuardDuty detector | KAN-245 ([waf-edge.md "전송 구간과 엣지 보안"](waf-edge.md#전송-구간과-엣지-보안-kan-245)) |
 
-배포용 리포지토리 `accentury/backend`와 `accentury/ai`는 KAN-120이 콘솔에서 먼저 만들었다. `ecr.tf`의 import 블록이 첫 plan에서
-그 둘을 state로 흡수하므로 별도 import 명령이 없다. plan에 `scan_on_push`와 라이프사이클 정책이 갱신/생성으로 나오는 것은
-정상이다. `accentury/ai-model`은 KAN-173에서 코드로 처음 만들므로 import 대상이 아니다 (import 블록의 for_each는 배포용 2개만
-돈다). 흡수가 이미 끝난 계정에서 KAN-173을 apply하면 plan은 `accentury/ai-model` 리포지토리와 라이프사이클 정책 생성 2건만
-보여야 한다.
+세 리포지토리(`accentury/backend`, `accentury/ai`, `accentury/ai-model`)는 모두 `ecr.tf`가 처음 만든다. 옛 계정에서 배포용 둘을
+흡수하던 import 블록은 새 계정 이전(2026-12, KAN-373) 때 지웠다. 콘솔에서 먼저 만든 리포지토리가 있거나 state를 잃었으면 apply가
+`RepositoryAlreadyExistsException`으로 실패하므로, 그 리포지토리를 먼저 state로 가져온다. 라이프사이클 정책은 가져오지 않아도
+apply가 코드 값으로 덮어쓴다(PutLifecyclePolicy는 만들기와 고치기를 겸한다).
+
+```
+terraform import 'aws_ecr_repository.this["accentury/backend"]' accentury/backend
+terraform import 'aws_ecr_repository.this["accentury/ai"]' accentury/ai
+terraform import 'aws_ecr_repository.this["accentury/ai-model"]' accentury/ai-model
+```
 
 버킷이 이미 있는데 state를 잃었다면:
 
@@ -94,6 +99,9 @@ terraform import aws_s3_bucket.tfstate accentury-tfstate-<account_id>
 ```
 
 ### 1. staging 먼저
+
+새 계정(2026-12, KAN-373)에는 staging이 없다. `infra/envs/staging`은 옛 계정(325771561913)에 묶여 있어 새 계정 자격 증명으로는
+plan부터 멈추고(`providers.tf`의 `allowed_account_ids`), 디렉터리는 KAN-379에서 지운다. 아래는 옛 계정에서 staging을 지을 때의 절차다.
 
 ```
 cd infra/envs/staging
@@ -192,12 +200,14 @@ terraform apply
    메일이 나가지 않는다. 확인 명령은 [alarms.md "수신 주소와 구독 확인"](alarms.md#수신-주소와-구독-확인)에 있다.
 7. **App Link 검증 파일을 올린다** (KAN-32). `scripts/publish-well-known.sh <env>`를 환경마다 한 번 돌린다. 버킷 안의 객체
    2개라 apply만으로는 생기지 않는다. 서명 키나 애플 팀 ID가 바뀌면 다시 돌린다 (`infra/well-known/README.md`).
-8. staging을 다시 지었으면 **prod에서 슬랙 `#infra-alerts` 채널 설정을 다시 만든다** (KAN-273, [alarms.md "staging을 다시 지은 뒤"](alarms.md#staging을-다시-지은-뒤)). staging 토픽이 새로 생겨
-   Chatbot 구독이 끊기는데, 토픽 ARN은 이름이 같아 prod plan이 "No changes"로 나와 그냥 apply해서는 복구되지 않는다.
+8. staging을 다시 지었으면 **prod에서 슬랙 `#infra-alerts` 채널 설정에 staging 토픽을 다시 붙인다** (KAN-273, [alarms.md "staging을 다시 지은 뒤"](alarms.md#staging을-다시-지은-뒤)).
+   새 계정의 prod tfvars는 `slack_infra_alerts_peer_envs = []`라 채널 설정에 staging 토픽이 없다. 먼저 그 값을 `["staging"]`으로
+   되돌려 prod를 apply하고, 아래 확인 명령으로 구독을 본다. 구독이 없으면 채널 설정을 `-replace`로 다시 만든다. 값이 이미
+   `["staging"]`인데 staging만 부수고 다시 지은 경우가 그렇다. 토픽 ARN은 이름이 같아 prod plan이 "No changes"로 나오기 때문이다.
 
    ```
-   terraform -chdir=infra/envs/prod apply -replace='module.slack_alerts.aws_chatbot_slack_channel_configuration.infra[0]'
    aws sns list-subscriptions-by-topic --topic-arn <staging 토픽 ARN>   # global.sns-api.chatbot.amazonaws.com 구독이 있어야 한다
+   terraform -chdir=infra/envs/prod apply -replace='module.slack_alerts.aws_chatbot_slack_channel_configuration.infra[0]'   # 구독이 없을 때만
    ```
 
 9. 철거 때 `DEPLOY_PAUSED`를 걸어 뒀으면 두 레포에서 지운다 (아래 철거 절).

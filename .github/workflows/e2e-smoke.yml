@@ -6,27 +6,26 @@
 #   1. workflow_call     다른 워크플로가 부를 수 있는 입구. 배포 파이프라인(deploy.yml, KAN-128)은
 #                        이 입구 대신 같은 job에서 scripts/e2e_smoke.py를 직접 부른다 - SSM에서
 #                        읽은 관리자 토큰을 job output으로 넘기면 GitHub이 마스킹 값이라며 버려서다.
-#   2. workflow_dispatch 사람이 staging이나 prod에 손으로 한 번 돌린다. 배포 파이프라인이 두 환경
-#                        모두 반영 직후 스모크를 돌리므로(prod는 KAN-217부터) 승격 절차의 일부가
-#                        아니라, 배포와 무관한 재실행(경보 확인, 장애 뒤 점검)에 쓴다.
+#   2. workflow_dispatch 사람이 prod에 손으로 한 번 돌린다. 배포 파이프라인이 prod 반영 직후
+#                        스모크를 돌리므로(KAN-217) 승격 절차의 일부가 아니라, 배포와 무관한
+#                        재실행(경보 확인, 장애 뒤 점검)에 쓴다.
 #
-# PR에서 로컬 풀스택으로 돌리던 세 번째 갈래는 2026-09-05에 없앴다 (KAN-22). AI 서버의 베이스가
-# 채점 모델 전달본이 되면서 러너에서 스택을 띄울 수 없게 됐고, 스텁도 함께 사라졌다. 이제 이
-# 스모크가 도는 곳은 이미 떠 있는 환경뿐이다.
+# 러너의 로컬 풀스택으로 돌리는 갈래는 이 워크플로가 아니라 scripts/compose-smoke.sh다. 2026-09-05에
+# 실모델 전환으로 없앴다가(KAN-22) staging을 없애면서 가짜 엔진 AI로 되살렸다(KAN-376). PR의
+# test.yml compose-smoke와 Dev 푸시의 deploy.yml verify가 그 스크립트를 부른다.
 #
 # 합성 트래픽 표시 토큰은 GitHub 시크릿이 아니라 대상 환경의 SSM에서 읽는다 (2026-09-05, KAN-171
 # 리뷰 P3). 저장소 시크릿은 하나뿐인데 두 환경의 관리자 토큰이 서로 달라 한쪽만 담을 수 있었고,
 # 무엇보다 저장소 시크릿은 아무 브랜치의 워크플로나 꺼내 쓸 수 있어서 prod 관리자 토큰을 두기에
-# 맞지 않았다. deploy.yml의 staging 스모크가 이미 같은 방식이고, 배포 역할에 그 권한이
+# 맞지 않았다. deploy.yml의 prod 스모크가 같은 방식이고, 배포 역할에 그 권한이
 # 있다 (infra/modules/deploy/main.tf의 ReadAdminToken). 그래서 이 워크플로에 관리자 토큰을
 # 넣어 둘 곳이 없다.
 #
 # 그 대가로 remote job이 GitHub environment를 지정한다 - OIDC 역할의 신뢰 정책이 sub를
 # repo:OWNER/REPO:environment:{env}로 묶기 때문이다. 그래서 배포 브랜치 정책이 그대로 적용된다.
 #
-#   staging 스모크는 Dev에서 돌린다 (staging environment의 정책이 Dev).
-#   prod 스모크는 Release에서 돌린다 (prod environment의 정책이 Release). prod에는 required
-#   reviewers가 걸려 있어 실행할 때마다 승인을 한 번 받는다.
+#   prod 스모크는 Release에서 돈다 (prod environment의 정책이 Release). prod에는 required
+#   reviewers가 걸려 있어 실행할 때마다 승인을 한 번 받는다. staging은 2026-12에 없앴다 (KAN-372).
 #
 # 수동 실행에 대상 주소를 받지 않는 것도 같은 이유다 (Codex 리뷰 P1). 주소를 사람이 넣게 두면
 # SSM에서 막 읽은 그 환경의 관리자 토큰이 X-Admin-Token 헤더에 실려 임의의 호스트로 나간다 -
@@ -54,7 +53,7 @@ on:
         description: >-
           대상 환경. GitHub environment 이름이자 SSM 접두사이므로 오타가 곧 실패다.
           기본값을 두지 않는 것은 로그 라벨이던 시절과 달리 이 값이 실제 배포 대상을
-          고르기 때문이다 - 안 적으면 조용히 staging을 두드리게 된다.
+          고르기 때문이다 - 호출자가 대상을 적지 않은 채로 어떤 환경을 두드리는 일이 없어야 한다.
         required: true
         type: string
     secrets:
@@ -71,15 +70,15 @@ on:
     inputs:
       environment:
         description: >-
-          대상 환경. GitHub environment 이름이자 SSM 접두사이므로 오타가 곧 실패다.
-          prod는 Release 브랜치에서만 돌아간다 (위 머리말).
+          대상 환경. GitHub environment 이름이자 SSM 접두사다. prod는 Release 브랜치에서만
+          돌아간다 (위 머리말).
         required: true
         type: choice
-        options: [staging, prod]
-        default: staging
+        options: [prod]
+        default: prod
 
 jobs:
-  # 이미 떠 있는 환경(staging, prod)을 도메인 경유로 두드린다 (티켓 AC 2, 3).
+  # 이미 떠 있는 환경(prod)을 도메인 경유로 두드린다 (티켓 AC 2, 3).
   remote:
     # workflow_call로 불릴 때 github.event_name은 호출한 쪽의 이벤트(push 등)라 그것만으로는
     # 갈래를 가를 수 없다. environment는 두 입구 모두 required이고 pull_request에는 inputs

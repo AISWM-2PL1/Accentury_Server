@@ -17,7 +17,7 @@ Accentury(경남 사투리 레벨 테스트)의 서버 쪽 레포다.
 | backend 로컬 실행과 테스트 | [`backend/README.md`](backend/README.md) |
 | ai 서버 | [`ai/README.md`](ai/README.md) |
 | 인프라와 배포, GitHub 설정 | [`infra/README.md`](infra/README.md) |
-| 로컬 풀스택 (DB + Redis + 가짜 AI + BE, 가짜 IdP 켜짐) | 루트 `docker compose up -d --build`. 앱과 웹은 Accentury_App을 따로 받아 이 스택을 겨눈다 (Accentury_App `web/README.md` "스택 띄우기"). |
+| 로컬 풀스택 (DB + 가짜 AI + BE, 가짜 IdP 켜짐) | 루트 `docker compose up -d --build`. 앱과 웹은 Accentury_App을 따로 받아 이 스택을 겨눈다 (Accentury_App `web/README.md` "스택 띄우기"). |
 
 ## 다른 레포와 맞물린 파일 (사람이 지키는 규칙)
 

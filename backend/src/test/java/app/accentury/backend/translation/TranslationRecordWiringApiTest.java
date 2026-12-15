@@ -1,7 +1,6 @@
 package app.accentury.backend.translation;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.auth.AppUser;
 import app.accentury.backend.auth.AppUserRepository;
 import app.accentury.backend.common.AccenturyProperties;
@@ -12,7 +11,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -52,7 +50,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * {@link TranslationRecordStore#NONE}을 쓴다. S3 실패 경로는 같은 서비스를 실패하는 S3 저장소로 직접 조립해 본다.
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 class TranslationRecordWiringApiTest extends IntegrationTest {
 

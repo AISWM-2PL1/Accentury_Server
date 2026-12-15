@@ -13,6 +13,7 @@ jobs:
       backend: ${{ steps.filter.outputs.backend }}
       ai: ${{ steps.filter.outputs.ai }}
       infra: ${{ steps.filter.outputs.infra }}
+      stack: ${{ steps.filter.outputs.stack }}
     steps:
       # pull_request 이벤트에서는 checkout 없이 GitHub API로 변경 파일을 조회한다
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -36,6 +37,12 @@ jobs:
               # 환경별 본문을 자르는 규칙(--render)이 이 스크립트에 있고 privacy.test.mjs가 그것을 돌린다 (KAN-239).
               - 'scripts/publish-privacy.sh'
               - '.github/workflows/test.yml'
+            # 루트 compose 풀스택 스모크의 재료 (KAN-376). backend나 ai가 바뀐 PR은 위 두 필터로도 돈다.
+            stack:
+              - 'docker-compose.yml'
+              - 'scripts/compose-smoke.sh'
+              - 'scripts/e2e_smoke.py'
+              - '.github/workflows/test.yml'
 
   backend-test:
     needs: changes
@@ -54,10 +61,24 @@ jobs:
       - run: ./gradlew test
         working-directory: backend
 
-  # 브라우저 E2E (KAN-181)는 2026-09-05에 CI에서 내렸다 (KAN-22). 스펙 파일은 Accentury_App의
-  # web/e2e에 있고, 분석이 필요한 전 구간 확인은 staging 스모크가 맡는다 (deploy.yml).
-  # 루트 compose의 ai는 가짜 엔진(ai/Dockerfile.fake)이라 러너에서도 뜨므로, 되살리는 것은
-  # 별도 결정이다 (PR #87 리뷰). 앱, iOS, 웹 테스트는 Accentury_App의 test.yml이 돈다 (KAN-221).
+  # 루트 compose 풀스택 스모크 (KAN-376). 병합 전에 backend Dockerfile 빌드, 실제 PostgreSQL에 대한 Flyway와
+  # Hibernate validate, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지의 시나리오
+  # (scripts/e2e_smoke.py)를 본다. AI는 가짜 엔진(ai/Dockerfile.fake)이라 점수는 추론이 아니다. AWS 자격 증명이
+  # 필요 없어 Dependabot PR에서도 돈다. 병합 뒤에는 같은 스크립트가 ECR에 올린 backend 이미지로 한 번 더 돌고,
+  # 실모델 ai 이미지 기동과 함께 verified 태그의 조건이 된다 (deploy.yml의 verify).
+  compose-smoke:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ai == 'true' || needs.changes.outputs.stack == 'true'
+    runs-on: ubuntu-latest
+    # backend 이미지 빌드(Gradle) 수 분 + 스택 기동 + 스모크 1분 안팎.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/compose-smoke.sh
+
+  # 브라우저 E2E (KAN-181)는 2026-09-05에 CI에서 내렸다 (KAN-22). 스펙 파일은 Accentury_App의 web/e2e에 있고
+  # 되살리는 것은 별도 결정이다 (PR #87 리뷰). 전 구간 시나리오는 위 compose-smoke가 HTTP로 본다.
+  # 앱, iOS, 웹 테스트는 Accentury_App의 test.yml이 돈다 (KAN-221).
 
   # SPA 재작성 Function과 App Link 검증 파일 (KAN-32 4단계). 의존성이 없어 setup-node만으로
   # 돌고 몇 초 만에 끝난다 - CloudFront Function은 배포해야만 도는 코드라 이 job이 없으면

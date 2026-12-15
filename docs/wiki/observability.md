@@ -174,7 +174,7 @@ unset token
 | `accentury.ratelimit.rejected` | 5 | 제한 축 5개 |
 | `accentury.http.errors` · `.polling` · `analysis.timeouts` · `analysis.poll` | 8 | 각 태그 값 2개씩 |
 | `accentury.sessions.active` · `analysis.processing` · `analysis.inflight` | 3 | 태그 없는 게이지 |
-| `accentury/ai`의 `TempFiles` · `TempOldestAge` · `TempScanFailures` | 3 | |
+| `accentury/ai`의 `TempFiles`, `TempOldestAge`, `TempScanFailures` | 3 | 2026-12부터 `TempFiles`만 올린다(KAN-372) |
 | `accentury/ai`의 `RootDiskUsedPercent`와 `MemoryUsedPercent` (KAN-36 B단계) | 2 | 호스트 타이머, 태그 없음 |
 
 환경당 월 약 8.7달러다. 태그는 값이 다섯 이하로 닫힌 것만 쓴다 - 세션 ID나 IP를 태그로 쓰면
@@ -208,7 +208,9 @@ KAN-204가 `accentury/ai` `StageDuration`으로 7개를 더한다 (`stage` x `wa
 
 허용 목록 밖의 미터도 코드에는 그대로 등록되고 값을 센다. 배포에서 CloudWatch로 나가지 않을 뿐이다. 다시 보고 싶으면 허용 목록에
 더한다. `CloudWatchMetricsConfigTest`가 Terraform 경보가 읽는 지표가 모두 허용 목록을 통과하는지 확인한다. `accentury/ai`
-지표(호스트 타이머 6개와 `StageDuration`)는 이 필터와 무관하게 그대로 나간다.
+지표는 이 필터와 무관하다. 다만 2026-12 비용 절감(KAN-372)으로 호스트 타이머는 `Healthy`, `RootDiskUsedPercent`, `MemoryUsedPercent`,
+`TempFiles` 4개만 올리고(`TempOldestAge`와 `TempScanFailures`는 타이머 로그 줄에만 남긴다), `StageDuration`은 호스트에 표시 파일이 있을
+때만 올린다([docs/ops/observability.md](../ops/observability.md) "AI 추론 단계별 지연 지표").
 
 ### 이름 규칙
 
@@ -282,9 +284,9 @@ sum, count, avg, max만 쓴다. 그래서 `ServiceMetrics.registerPercentiles`�
 | `RootDiskUsedPercent` | 호스트 루트 볼륨 사용률(%) - `df /` (KAN-36 B단계). 이미지 7GB x 2 공존과 pull 임시 공간이 여기 놓인다 |
 | `MemoryUsedPercent` | 호스트 메모리 사용률(%) - `(MemTotal - MemAvailable) / MemTotal` (KAN-36 B단계). 컨테이너 `mem_limit` 대비가 아니라 호스트 대비다 |
 | `TempFiles` | AI 임시 디렉터리 잔존 파일 수 |
-| `TempOldestAge` | 그중 최장 잔존 시간(초) - 보존 기간 30분을 넘으면 삭제 실패다 |
-| `TempScanFailures` | 훑기 실패 누적 |
-| `StageDuration` | 추론 단계별 소요 시간(ms). 차원 `stage`와 `warm`이 더 붙는다 (KAN-204, 아래) |
+| `TempOldestAge` | 그중 최장 잔존 시간(초) - 보존 기간 30분을 넘으면 삭제 실패다. 2026-12부터 지표로 올리지 않고 타이머 로그 줄에만 남긴다(KAN-372) |
+| `TempScanFailures` | 훑기 실패 누적. 2026-12부터 지표로 올리지 않고 타이머 로그 줄에만 남긴다(KAN-372) |
+| `StageDuration` | 추론 단계별 소요 시간(ms). 차원 `stage`와 `warm`이 더 붙는다 (KAN-204, 아래). 2026-12부터 기본으로 끄고 호스트에 `/etc/accentury/stage-metrics.on`이 있을 때만 올린다(KAN-372) |
 
 AI 쪽 값의 출처는 `GET /internal/v0/metrics`이고 **토큰이 필요하다**(health와 달리 인증 예외가
 아니다). 타이머는 SSM을 매분 다시 읽지 않고 `accentury-up.sh`가 기동 때 만들어 둔
@@ -364,8 +366,8 @@ backend 태스크가 여럿이라 폴링이 다른 태스크로 가므로 시작
 
 운영 대시보드 `accentury-{env}-ops`는 2026-12-03 KAN-371에서 두 환경 모두 지웠다. 2026-11-04 이후 사람 계정으로 연 기록이
 없었고, 그래프에만 쓰이던 지표가 커스텀 지표 요금의 대부분이었다. 경보는 그대로이고, 경보가 울렸을 때 볼 값은 CloudWatch 콘솔의
-지표 검색으로 본다. 내보내는 미터는 위 "내보내는 범위"의 허용 목록이고, `accentury/ai` 지표(추론 단계 `StageDuration` 포함)는
-그대로 나간다.
+지표 검색으로 본다. 내보내는 미터는 위 "내보내는 범위"의 허용 목록이고, `accentury/ai` 지표는
+호스트 타이머가 올리는 것이 전부다(추론 단계 `StageDuration`은 표시 파일이 있을 때만).
 
 KAN-24 재검토 트리거(`/analyses`가 전체 요청의 30% 초과, 동시 응시자 만 명대)를 보던 `accentury.http.polling`,
 `accentury.http.requests`, `accentury.sessions.active`도 이제 CloudWatch로 나가지 않는다. 그 판단이 다시 필요해지면 세 미터를

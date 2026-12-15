@@ -210,9 +210,9 @@ ALARM을 보고, `terraform apply`가 그 드리프트를 되돌리는 것으로
   `DesiredCapacity`를 조회해 붙이고, 조회가 실패하면 Cause의 숫자로, 그것도 없으면 대수 없이 보낸다. 시작 실패 제목에는
   붙이지 않는다 (희망 용량은 늘었지만 실제로 늘지 않았다). 문구는 `scale_notify/scale_notify.py`의 `TITLES`다.
 - Chatbot 채널 설정은 서울에 API가 없어 `aws.chatbot` provider(us-east-2)로 만든다. 토픽과 규칙과 Lambda는 서울이다.
-- 슬랙 채널 하나에는 계정당 Chatbot 채널 설정을 하나만 만들 수 있다. 그래서 prod(`slack_channel_configs_enabled = true`)가 두 채널 설정을 모두 갖고, `#infra-alerts`
-  설정에 staging 토픽(`slack_infra_alerts_peer_envs = ["staging"]`)도 붙인다. staging은 토픽과 규칙, 경보만 만든다.
-  처음 적용도 staging(토픽 생성)이 먼저다.
+- 슬랙 채널 하나에는 계정당 Chatbot 채널 설정을 하나만 만들 수 있다. 그래서 prod(`slack_channel_configs_enabled = true`)가 두 채널 설정을 모두 갖는다.
+  staging이 있으면 `#infra-alerts` 설정에 staging 토픽(`slack_infra_alerts_peer_envs = ["staging"]`)도 붙이고, staging은 토픽과 규칙, 경보만
+  만든다. 처음 적용도 staging(토픽 생성)이 먼저다. 새 계정(2026-12, KAN-373)에는 staging이 없어 이 값이 `[]`다.
 - 채널 역할에는 정책이 없고 가드레일은 `CloudWatchReadOnlyAccess`다. 슬랙에서 AWS 명령을 실행하지 않는다.
 
 ### GuardDuty 결과 (KAN-310)
@@ -235,8 +235,11 @@ Critical 9~10이다. Low는 잡음이 많아 보내지 않으므로 콘솔 Guard
 
 ### staging을 다시 지은 뒤
 
+**먼저 prod tfvars의 `slack_infra_alerts_peer_envs`를 `["staging"]`으로 되돌려 prod를 apply한다.** 새 계정(2026-12, KAN-373)에는
+staging이 없어 이 값이 `[]`다. 그대로 두면 아래 `-replace`도 prod 토픽만으로 채널 설정을 다시 만들어 staging 알림이 오지 않는다.
+
 **staging을 부수고 다시 지으면 토픽이 새로 생겨 구독이 끊긴다.** 토픽 ARN은 이름이 같아 그대로이므로 prod plan은
-"No changes"로 나오고 그냥 apply해서는 복구되지 않는다. prod에서 채널 설정을 다시 만든다.
+"No changes"로 나오고 그냥 apply해서는 복구되지 않는다. 값이 이미 `["staging"]`이면 prod에서 채널 설정을 다시 만든다.
 
 ```
 terraform -chdir=infra/envs/prod apply -replace='module.slack_alerts.aws_chatbot_slack_channel_configuration.infra[0]'

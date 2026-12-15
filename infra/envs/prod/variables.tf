@@ -67,7 +67,7 @@ variable "ai_ami_id" {
 
 variable "ai_ami_pipeline_enabled" {
   type        = bool
-  description = "AI 호스트 AMI 사전 적재 파이프라인(EC2 Image Builder, modules/ai-ami)을 이 환경이 가질지 (KAN-285). 구운 AMI는 두 환경이 함께 쓰므로 prod만 true다. 빌드는 수동이고 이 환경의 SSM IMAGE_TAG를 담는다."
+  description = "AI 호스트 AMI 사전 적재 파이프라인(EC2 Image Builder, modules/ai-ami)을 이 환경이 가질지 (KAN-285). 구운 AMI는 두 환경이 함께 쓰므로 켤 때는 prod에서만 켠다. 지금은 쓰지 않아 꺼 두었다(terraform.tfvars, 2026-12 KAN-372 비용 점검). 빌드는 수동이고 이 환경의 SSM IMAGE_TAG를 담는다."
   default     = false
 }
 
@@ -96,7 +96,13 @@ variable "ssm_prefix" {
 
 variable "ci_image_push" {
   type        = bool
-  description = "배포 역할의 ECR push 권한 (KAN-128 승격 모델). staging true, prod false - prod 이미지는 언제나 staging을 거친 SHA다."
+  description = "배포 역할의 ECR push 권한 (KAN-128). prod는 false다 - 이미지는 빌드 역할(github_build_environment, KAN-376)이 만들고 배포 역할은 러너 검증을 통과한 SHA를 고르기만 한다."
+}
+
+variable "github_build_environment" {
+  type        = string
+  default     = null
+  description = "이미지 빌드 역할(accentury-prod-github-build)을 맡는 Accentury_Server의 GitHub environment 이름 (KAN-376). 그 environment의 deployment branch policy는 Dev 하나다. null이면 역할을 만들지 않는다."
 }
 
 variable "waf_enforce" {
@@ -212,7 +218,7 @@ variable "translation_records_enabled" {
 
 variable "translation_record_reader_principal_arns" {
   type        = list(string)
-  description = "번역 기록 버킷의 객체를 읽을 수 있는 IAM 주체 ARN 목록 (KAN-266, 2026-10-08 결정 - 팀 전원). null이면 IAM 사용자 accentury-cli, jaeyoung, seongju(2026-10-08 IAM의 사용자 전부)다. 이 목록 밖의 주체는 관리자 자격 증명이어도 버킷 정책이 객체 읽기를 거부한다. 팀원이 늘면 이 목록만 고친다."
+  description = "번역 기록 버킷의 객체를 읽을 수 있는 IAM 주체 ARN 목록 (KAN-266, 2026-10-08 결정 - 팀 전원). null이면 IAM 사용자 accentury_admin과 seongju다(2026-12 계정 이전 때 관리자 사용자 이름이 바뀌고 jaeyoung은 새 계정에 만들지 않았다). 이 목록 밖의 주체는 관리자 자격 증명이어도 버킷 정책이 객체 읽기를 거부한다. 팀원이 늘면 이 목록만 고친다."
   default     = null
 }
 
@@ -257,7 +263,7 @@ variable "slack_channel_configs_enabled" {
 
 variable "slack_infra_alerts_peer_envs" {
   type        = list(string)
-  description = "#infra-alerts 채널 설정에 토픽을 함께 붙일 다른 환경. slack_channel_configs_enabled인 환경(prod)에서 [\"staging\"]이다."
+  description = "#infra-alerts 채널 설정에 토픽을 함께 붙일 다른 환경. staging이 있으면 slack_channel_configs_enabled인 환경(prod)에서 [\"staging\"]이다. 새 계정(2026-12, KAN-373)에는 staging이 없어 []다."
   default     = []
 }
 

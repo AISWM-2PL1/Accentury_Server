@@ -180,7 +180,7 @@ fields @timestamp, @message
 | S3 TLS 강제 (관리 밖) | 옛 staging 학습 버킷 `accentury-staging-training-<account_id>`. Terraform 관리 밖이고 KAN-239의 버킷 정책이 실물로 남아 있다 | 같음 |
 | 보안 응답 헤더 | `modules/edge`의 `aws_cloudfront_response_headers_policy.security`, 세 동작 모두 | HSTS 1년 + includeSubDomains(preload 없음), nosniff, `X-Frame-Options: DENY`, `strict-origin-when-cross-origin`, CSP는 Report-Only. 수집 지점(`report-uri`/`report-to`)이 아직 없어 위반은 브라우저 콘솔에만 찍힌다. enforce 전환 후속은 수집 엔드포인트부터다. |
 | JDBC 서버 인증서 검증 | `modules/config`의 `SPRING_DATASOURCE_URL`, `backend/Dockerfile` | `sslmode=verify-full` + 이미지 안 RDS 전역 CA 번들. 서버 쪽 `rds.force_ssl`은 PG16 기본 파라미터 그룹에서 이미 1 |
-| backend 아웃바운드 | `modules/network` | 443(IPv4, IPv6)과 SG 참조 3개(RDS 5432, Redis 6379, AI ALB 8000)만 |
+| backend 아웃바운드 | `modules/network` | 443(IPv4, IPv6)과 SG 참조 2개(RDS 5432, AI ALB 8000)만 |
 | 계정 감사, 위협 탐지 | `bootstrap/audit.tf` | CloudTrail 관리 이벤트 + 음성, tfstate 버킷 S3 데이터 이벤트, GuardDuty + S3 보호 |
 
 ### JDBC 서버 인증서 검증의 적용 순서
@@ -207,7 +207,6 @@ terraform apply \
   -target=module.network.aws_vpc_security_group_egress_rule.backend_https_ipv4 \
   -target=module.network.aws_vpc_security_group_egress_rule.backend_https_ipv6 \
   -target=module.network.aws_vpc_security_group_egress_rule.backend_to_rds \
-  -target=module.network.aws_vpc_security_group_egress_rule.backend_to_redis \
   -target=module.network.aws_vpc_security_group_egress_rule.backend_to_ai_alb
 terraform apply    # 넓은 규칙 삭제와 나머지
 ```
@@ -219,7 +218,7 @@ VPC DNS, ECS 태스크 메타데이터, Time Sync는 SG가 거르지 않으므�
 
 trail은 계정에 하나다(`accentury-account-audit`, 전 리전, 로그 파일 검증). 관리 이벤트는 읽기와 쓰기를 모두
 남겨 SSM `GetParameter`, Secrets Manager `GetSecretValue`도 기록된다. S3 데이터 이벤트는 음성 버킷(`accentury-voice-<account_id>`, KAN-269)과 tfstate
-버킷 객체만 남긴다. 옛 staging 학습 버킷(`accentury-staging-training-<account_id>`)도 사람이 정리할 때까지 대상에 남긴다. 로그는 `accentury-cloudtrail-<account_id>`에 1년 보관한다.
+버킷 객체만 남긴다. 로그는 `accentury-cloudtrail-<account_id>`에 1년 보관한다.
 
 ```
 # 최근 음성 버킷 객체 읽기 (CloudTrail 콘솔 이벤트 기록은 데이터 이벤트를 보여 주지 않는다 - 버킷의 로그를 본다)
@@ -228,7 +227,8 @@ aws s3 ls s3://accentury-cloudtrail-<account_id>/AWSLogs/<account_id>/CloudTrail
 aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=GetParameter --max-results 5
 ```
 
-GuardDuty는 서울 리전 detector 하나다. 켜 둔 보호는 S3 데이터 이벤트와 RDS 로그인 이벤트뿐이고, AWS가 기본으로 켜는
-EKS 감사 로그, Lambda 네트워크 로그, EBS 악성코드 검사는 `audit.tf`가 끈다. RDS 보호 밑의 데이터 활동 감시(`RDS_DATA_RISK`)는
+GuardDuty는 서울 리전 detector 하나다. 켜 둔 보호는 S3 데이터 이벤트뿐이다. RDS 로그인 이벤트는 2026-12 비용 절감(KAN-372)으로
+껐으므로, GuardDuty가 조용하다고 RDS 무차별 로그인 시도가 없었다는 뜻은 아니다. AWS가 기본으로 켜는
+EKS 감사 로그, Lambda 네트워크 로그, EBS 악성코드 검사도 `audit.tf`가 끈다. RDS 보호 밑의 데이터 활동 감시(`RDS_DATA_RISK`)는
 꺼져 있고, provider가 이 이름을 받지 않아 코드가 아니라 콘솔에서 관리한다. 발견 사항 중 심각도 4 이상(Medium, High,
 Critical)은 슬랙 `#infra-alerts`로 오고, Low는 콘솔 GuardDuty에서만 본다 (KAN-310, [alarms.md "GuardDuty 결과"](alarms.md#guardduty-결과-kan-310)).

@@ -73,6 +73,12 @@ ask() {
   curl -s --max-time 3 -H "X-Accentury-Internal-Token: $token" "http://127.0.0.1:8000$1" || true
 }
 
+# 단계별 소요 시간 지표(StageDuration)는 기본으로 올리지 않는다 (2026-12 비용 절감, KAN-372). 계열이 8개라
+# 커스텀 지표 요금(계열당 월 0.30달러)의 가장 큰 몫이었고, 같은 값이 요청 종료 로그의 stages=에도 남아
+# 필요할 때 Logs Insights로 p50과 p95를 낼 수 있다. 재야 할 때는 호스트에 아래 표시 파일을 만들면 다음
+# 회차부터 올라간다(끌 때는 지운다). 꺼 둔 동안 앱은 계열마다 표본을 150개까지만 들고 있다 (ai/app/stages.py).
+STAGE_METRICS_FLAG=/etc/accentury/stage-metrics.on
+
 temp_metrics=""
 stage_samples=""
 if [ -n "$token" ]; then
@@ -80,7 +86,9 @@ if [ -n "$token" ]; then
   # 추론 단계별 소요 시간 표본 (KAN-204). **읽으면 비워진다** - 아래 put-metric-data가 실패하면
   # 그 회차의 표본은 사라진다. 지표는 최선 노력이고, 재시도 큐를 두면 CloudWatch가 오래 막힌
   # 동안 추론 프로세스가 그 대가를 메모리로 치른다 (ai/app/stages.py).
-  stage_samples=$(ask /internal/v0/metrics/stages)
+  if [ -e "$STAGE_METRICS_FLAG" ]; then
+    stage_samples=$(ask /internal/v0/metrics/stages)
+  fi
 fi
 
 temp_files=""
@@ -98,14 +106,10 @@ fi
 if [ -n "$temp_files" ]; then
   metric_data="$metric_data MetricName=TempFiles,Dimensions=[{Name=env,Value=$ACCENTURY_ENV}],Value=$temp_files,Unit=Count"
 fi
-# 최장 잔존 시간이 보존 기간(30분)을 넘었다면 삭제가 실패하고 있다는 뜻이다 - 건수는 처리 중인
-# 파일로도 오르지만 이 값은 그렇지 않아, 청소 잡 고장의 정확한 신호다.
-if [ -n "$temp_oldest_age" ]; then
-  metric_data="$metric_data MetricName=TempOldestAge,Dimensions=[{Name=env,Value=$ACCENTURY_ENV}],Value=$temp_oldest_age,Unit=Seconds"
-fi
-if [ -n "$temp_scan_failures" ]; then
-  metric_data="$metric_data MetricName=TempScanFailures,Dimensions=[{Name=env,Value=$ACCENTURY_ENV}],Value=$temp_scan_failures,Unit=Count"
-fi
+# 최장 잔존 시간(tempOldestAge)과 조회 실패 수(tempScanFailures)는 경보가 읽지 않아 지표로 올리지 않고
+# 맨 아래 로그 줄에만 남긴다 (2026-12 비용 절감, KAN-372). ai-temp-residue 경보가 울리면
+# `journalctl -u accentury-ai-health.service`에서 tempOldestAge가 보존 기간(1800초)을 넘었는지 본다 -
+# 건수는 처리 중인 파일로도 오르지만 이 값은 그렇지 않아, 청소 잡 고장의 정확한 신호다.
 
 # 단계별 소요 시간 (KAN-204). 한 줄이 계열 하나이고 모양은 `<단계> <콜드|웜> <ms,ms,...>`다.
 # 관측값을 낱개로 올린다(Value가 아니라 Values) - 평균이나 합만 올리면 CloudWatch가 p50과 p95를

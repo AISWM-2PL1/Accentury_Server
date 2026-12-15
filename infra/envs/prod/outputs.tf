@@ -97,6 +97,11 @@ output "github_web_deploy_role_arn" {
   description = "Accentury_App 레포의 GitHub environment 변수 AWS_WEB_DEPLOY_ROLE_ARN에 넣는다 (KAN-306, docs/ops/github.md 'environment 변수')"
 }
 
+output "github_build_role_arn" {
+  value       = module.deploy.github_build_role_arn
+  description = "Accentury_Server 레포의 GitHub environment build 변수 AWS_BUILD_ROLE_ARN에 넣는다 (KAN-376, docs/ops/github.md 'environment 변수')"
+}
+
 output "waf_log_group" {
   value       = module.waf.log_group_name
   description = "us-east-1의 WAF 로그 그룹 (KAN-149). Count 관찰과 차단 확인 쿼리는 docs/ops/waf-edge.md 'Count 관찰 후 Block 전환'."
@@ -124,7 +129,7 @@ output "training_key_prefix" {
 
 output "ai_ami_pipeline_arn" {
   value       = one(module.ai_ami[*].pipeline_arn)
-  description = "AI 호스트 AMI 사전 적재 파이프라인 ARN (KAN-285). ai_ami_pipeline_enabled인 환경(prod)만 값이 있다. 실행: aws imagebuilder start-image-pipeline-execution --image-pipeline-arn <이 값>"
+  description = "AI 호스트 AMI 사전 적재 파이프라인 ARN (KAN-285). ai_ami_pipeline_enabled인 환경만 값이 있고, 지금은 꺼 두어 null이다. 실행: aws imagebuilder start-image-pipeline-execution --image-pipeline-arn <이 값>"
 }
 
 output "ai_ami_build_log_group" {

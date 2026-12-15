@@ -104,7 +104,7 @@ public final class LogMasking {
      * 계정 인증(KAN-223)의 토큰과 시크릿도 이름으로 한 번 더 건다 - 요청 본문의 {@code refreshToken},
      * {@code idToken}, {@code accessToken}(카카오와 네이버 SDK 토큰은 모양이 정해져 있지 않아 이름 말고는 잡을 길이
      * 없다), 애플 SDK 이름 {@code identityToken}, Access JWT 서명 키의 설정 키와 필드와 환경 변수
-     * ({@code ACCENTURY_AUTH_JWTSECRET}), Refresh 저장소(Redis) 비밀번호의 환경 변수와 설정 키.
+     * ({@code ACCENTURY_AUTH_JWTSECRET}).
      * <p>
      * 번역의 Gemini API 키(KAN-266)도 같은 갈래다 - 헤더 {@code x-goog-api-key}(끝의 {@code api-key}가 잡는다), 바인딩된
      * 필드 {@code apiKey}, 설정 키 {@code api-key}와 {@code accentury.translation.api-key}, 환경 변수
@@ -126,7 +126,6 @@ public final class LogMasking {
                     + "|ACCENTURY_FEEDBACK_SLACK_?WEBHOOK_?URL"
                     + "|refreshToken|idToken|accessToken|identityToken"
                     + "|jwtSecret|jwt-secret|accentury\\.auth\\.jwt-secret|ACCENTURY_AUTH_JWT_?SECRET"
-                    + "|SPRING_DATA_REDIS_PASSWORD|spring\\.data\\.redis\\.password"
                     + "|apiKey|api-key|accentury\\.translation\\.api-key|ACCENTURY_TRANSLATION_API_?KEY)\\b"
                     + "(\"?\\s*[=:]\\s*)(?:\"([^\"\\r\\n]*)\"|([^\\s\",;}]+))");
 

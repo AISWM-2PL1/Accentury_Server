@@ -91,8 +91,6 @@ class SsmEnvironmentBindingTest {
         ssm.put(DeploymentConfigGuard.KAKAO_ADMIN_KEY.ssmName(), "0123456789abcdef0123456789abcdef");
         // 계정 인증 (KAN-223)
         ssm.put(DeploymentConfigGuard.JWT_SECRET.ssmName(), "jwt-secret-0123456789abcdef0123456789abcdef");
-        ssm.put(DeploymentConfigGuard.REDIS_HOST.ssmName(), "master.accentury-staging-redis.cache.amazonaws.com");
-        ssm.put(DeploymentConfigGuard.REDIS_PASSWORD.ssmName(), "redis-auth-token-0123456789abcdef");
         ssm.put(DeploymentConfigGuard.GOOGLE_CLIENT_ID.ssmName(), "1234-abc.apps.googleusercontent.com");
         ssm.put(DeploymentConfigGuard.APPLE_BUNDLE_ID.ssmName(), "app.accentury.ios");
         ssm.put(DeploymentConfigGuard.KAKAO_APP_ID.ssmName(), "1234567");

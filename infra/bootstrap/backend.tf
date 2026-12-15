@@ -5,7 +5,7 @@
 # terraform init -migrate-state로 되돌린다.
 terraform {
   backend "s3" {
-    bucket       = "accentury-tfstate-325771561913"
+    bucket       = "accentury-tfstate-668774618333"
     key          = "bootstrap/terraform.tfstate"
     region       = "ap-northeast-2"
     use_lockfile = true

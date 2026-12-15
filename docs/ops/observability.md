@@ -68,8 +68,8 @@ wiki의 "임계치를 언제 다시 보는가"에 있다.
 
 1. `GET /internal/v0/health` (토큰 불필요) -> `Healthy` 0|1. 같은 회차에 호스트의 `df /`와 `/proc/meminfo`에서
    `RootDiskUsedPercent`, `MemoryUsedPercent`도 올린다 (KAN-36 B단계, 토큰도 컨테이너도 필요 없다).
-2. `GET /internal/v0/metrics` (**토큰 필요**) -> `TempFiles`, `TempOldestAge`, `TempScanFailures`.
-3. `GET /internal/v0/metrics/stages` (**토큰 필요**, KAN-204) -> `StageDuration` (아래 절).
+2. `GET /internal/v0/metrics` (**토큰 필요**) -> 지표 `TempFiles`. `tempOldestAge`와 `tempScanFailures`는 2026-12부터 지표로 올리지 않고 타이머 로그 줄(`journalctl -u accentury-ai-health.service`)에만 남긴다 (KAN-372 비용 절감).
+3. `GET /internal/v0/metrics/stages` (**토큰 필요**, KAN-204) -> `StageDuration` (아래 절). 2026-12부터 기본은 꺼져 있고, 호스트에 `/etc/accentury/stage-metrics.on` 파일이 있을 때만 읽어 올린다 (KAN-372 비용 절감).
 
 토큰이 필요한 쪽의 토큰은 SSM을 매분 다시 읽지 않고 `accentury-up.sh`가 기동 때 만들어 둔 `/run/accentury/ai.env`(root 전용
 tmpfs)에서 가져온다. 컨테이너에 들어가는 것과 같은 값이라 IAM도 SSM 호출도 늘지 않는다. 그 파일이 없거나(첫 부팅, compose 기동
@@ -99,7 +99,7 @@ sudo /opt/accentury/ai-health-metric.sh
 | 차원 | `env`, `stage`, `warm` |
 | `stage` | `lockWait`, `workerLoad`, `model`, `transcribe`, `gate`, `align`, `f0`, `scoring`, `total` |
 | `warm` | `cold`(그 워커에서 MFA `align`이 처음 실제로 돈 요청까지), `warm` |
-| 보는 곳 | CloudWatch 콘솔의 지표 검색 (`accentury/ai` > `StageDuration`, 통계 p50과 p95) |
+| 보는 곳 | 평소에는 요청 종료 로그의 `stages=`를 Logs Insights로 파싱해 p50과 p95를 낸다. 지표가 필요하면 AI 호스트에서 `sudo touch /etc/accentury/stage-metrics.on`으로 켜고(다음 1분 회차부터 올라간다) 다 쟀으면 파일을 지운다. 켠 뒤 첫 1분 값은 버린다. 꺼 둔 동안 앱이 계열마다 쌓아 둔 표본(최대 150개)이 그 회차에 현재 분으로 한꺼번에 올라가기 때문이다. 타이머가 꺼 둔 동안에도 표본을 비우도록 고치는 일은 AI 호스트를 교체하는 KAN-381에서 함께 한다. 켠 동안은 CloudWatch 콘솔의 지표 검색(`accentury/ai` > `StageDuration`, 통계 p50과 p95)으로 본다 |
 
 `stage` 이름의 정본은 `ai/app/stages.py`의 `STAGES`다. 바깥 넷(`lockWait`, `workerLoad`, `model`, `total`)은 어댑터가 잰다. 안쪽
 다섯(`transcribe`~`scoring`)은 전달본 `Track1Scorer.score` 안쪽 구간이라 전달본이 봉투의 `detail.stageMs`로 싣고, 어댑터
@@ -208,10 +208,14 @@ aws cloudwatch list-metrics --region "$REGION" --namespace accentury/backend --r
 aws cloudwatch list-metrics --region "$REGION" --namespace accentury/ai \
   --query 'Metrics[].MetricName' --output text | tr '\t' '\n' | sort -u
 
-# 3-1. 단계별 지연이 올라오는가 (KAN-204). 분석을 한 건이라도 돌린 뒤에 본다 -
-#      표본이 없는 계열은 지표 자체가 생기지 않는다. 안쪽 다섯(transcribe~scoring)도 보여야 한다 (KAN-293).
+# 3-1. 단계별 지연이 남는가 (KAN-204). 분석을 한 건이라도 돌린 뒤에 본다. StageDuration 지표는 기본으로 꺼져 있어(KAN-372,
+#      위 "AI 추론 단계별 지연 지표" 절) 평소에는 ai 로그의 요청 종료 줄에 stages=가 남는지만 본다. 표시 파일로 지표를 켠
+#      동안에는 list-metrics에도 단계가 보여야 하고, 안쪽 다섯(transcribe~scoring)도 보여야 한다 (KAN-293).
+#      로그는 오래된 줄부터 나오므로 최근 15분으로 좁힌다. 그 안에 분석이 없었으면 빈 결과다.
+aws logs filter-log-events --region "$REGION" --log-group-name "$(terraform output -raw ai_log_group)" \
+  --start-time "$(( ($(date +%s) - 900) * 1000 ))" --filter-pattern '"stages="' --max-items 3 --query 'events[].message' --output text
 aws cloudwatch list-metrics --region "$REGION" --namespace accentury/ai \
-  --metric-name StageDuration --query 'Metrics[].Dimensions[?Name==`stage`].Value' --output text
+  --metric-name StageDuration --query 'Metrics[].Dimensions[?Name==`stage`].Value' --output text   # 지표를 켠 동안만
 
 # 4. ai 컨테이너 로그가 오는가 (KAN-203). 스트림 이름의 인스턴스 ID가 지금 도는 인스턴스와 같아야 한다
 aws logs describe-log-streams --region "$REGION" --log-group-name "$(terraform output -raw ai_log_group)" \
@@ -234,9 +238,9 @@ CloudWatch 레지스트리는 Timer의 백분위를 스스로 내보내지 않�
 | 묶음 | 조합 수 | 근거 |
 | --- | --- | --- |
 | backend 허용 목록 (`CloudWatchMetricsConfig.EXPORTED`) | 11 | 회로 1, 진행 중 1, 타임아웃 2, 판정 `unscorable` 1, 번역 `rate_limited` 1, 결과 대기 5(Timer 4 + 백분위 1) |
-| AI 호스트 타이머 (`Healthy`, `RootDiskUsedPercent`, `MemoryUsedPercent`, `TempFiles`, `TempOldestAge`, `TempScanFailures`) | 6 | `ai-health-metric.sh` |
-| `StageDuration` (KAN-204, KAN-293) | 17 | 바깥 콜드/웜 7 + 안쪽 다섯 x 2 |
-| 합계 | 34 | 환경당 월 많아야 약 10달러 |
+| AI 호스트 타이머 (`Healthy`, `RootDiskUsedPercent`, `MemoryUsedPercent`, `TempFiles`) | 4 | `ai-health-metric.sh`. `TempOldestAge`와 `TempScanFailures`는 2026-12부터 올리지 않는다 |
+| `StageDuration` (KAN-204, KAN-293) | 0 (켜면 17) | 2026-12부터 기본 꺼짐. 켜면 바깥 콜드/웜 7 + 안쪽 다섯 x 2 |
+| 합계 | 15 | 계정당 무료 10개를 빼면 월 약 1.5달러 |
 
 KAN-371 전에는 backend가 `accentury.*` 전부를 내보내 2026-12-02 prod 기준 backend만 71개였다. Timer의 avg와 max, `StageDuration`은
 표본이 있는 분에만 올라가므로 실제 요금은 조합 수로 센 값보다 적다.

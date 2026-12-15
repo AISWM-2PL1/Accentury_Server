@@ -177,7 +177,8 @@ Whisper, `gate`는 `align_transcript`, `align`은 MFA, `f0`는 `extract_utteranc
 
 - 요청 종료 로그 한 줄 - `분석 종료 ... status=... quality=<품질 코드> ... warm=cold stages=lockWait:3,model:22901,transcribe:...,align:...,total:22904`
 - `GET /internal/v0/metrics/stages` - 호스트 타이머가 1분마다 훑어 CloudWatch
-  `accentury/ai` `StageDuration`으로 올립니다 (차원 `env`, `stage`, `warm`).
+  `accentury/ai` `StageDuration`으로 올립니다 (차원 `env`, `stage`, `warm`). 2026-12부터 기본은 꺼져 있고,
+  호스트에 `/etc/accentury/stage-metrics.on` 파일이 있을 때만 올립니다. 평소에는 위 로그 줄의 `stages=`를 봅니다.
   **읽으면 비워집니다** - 소비자가 그 타이머 하나라는 전제이고, 그 회차의 발행이 실패하면 그
   1분의 표본은 사라집니다. 표본을 접지 않고 낱개로 올리는 이유는 CloudWatch가 그래야 p50과
   p95를 계산하기 때문입니다.
@@ -193,6 +194,8 @@ Whisper, `gate`는 `align_transcript`, `align`은 MFA, `f0`는 `extract_utteranc
 | 제거 | 기존 Whisper large-v3 가중치와 기본 파이썬 torch를 뺐습니다. |
 
 원본 파일은 `model-patch/`에 있습니다. `model-patch/build.sh`로 다시 만들고, 태그는 `sha256("base=f77011c" + 빌드 입력 파일)[:7]`입니다.
+`Dockerfile`도 빌드 입력 파일이라 한 바이트만 바뀌어도 태그가 바뀝니다. 그래서 `MODEL_REGISTRY` 기본값은 옛 계정 주소 그대로 두고,
+실제로 당길 레지스트리는 `build.sh`가 `--build-arg MODEL_REGISTRY`로 넘깁니다.
 OpenVINO 패키지는 `ov.lock`(해시 포함)으로 설치합니다. 패키지를 바꿀 때는 `ov.requirements`와 `ov.constraints`를 고친 뒤 아래 명령으로
 잠금 파일을 다시 만듭니다. Whisper IR은 모델 레포 `648cfc1`의 실험 이미지 `ai-model:whisper-small-qat-20261107-v1`에서 int8 encoder, decoder와
 전처리, 토크나이저, 생성 설정 파일만 가져옵니다(`Dockerfile`의 `IR_TAG`). 그 태그가 ECR에서 지워지면 이 이미지를 다시 만들 수 없으므로 지우지 않습니다.
@@ -347,7 +350,7 @@ pytest                               # 계약 스위트는 전달본이 없으�
 
 ```bash
 ACCENTURY_AI_ANALYSIS_ENGINE=fake .venv/bin/uvicorn app.main:app --port 8000
-# 또는 루트에서 docker compose up -d --build  (DB + Redis + 가짜 AI + BE)
+# 또는 루트에서 docker compose up -d --build  (DB + 가짜 AI + BE)
 ```
 
 ## 의존성 잠금
@@ -373,7 +376,7 @@ cd ai
 
 # 1. 모델 태그를 바꿨을 때만 - 전달본의 패키지 목록을 다시 받습니다 (ECR 로그인 필요, docs/ops/deploy.md "모델 교체 (KAN-22)")
 docker run --rm --platform linux/amd64 --entrypoint pip \
-  325771561913.dkr.ecr.ap-northeast-2.amazonaws.com/accentury/ai-model:<MODEL_TAG> freeze \
+  668774618333.dkr.ecr.ap-northeast-2.amazonaws.com/accentury/ai-model:<MODEL_TAG> freeze \
   | grep -v ' @ ' > model-base.constraints     # 머리말 주석은 다시 붙입니다
 
 # 2. 잠금 파일을 만듭니다. --upgrade를 빼면 지금 잠긴 버전을 되도록 유지하고, 넣으면 범위 안의 최신으로 올립니다

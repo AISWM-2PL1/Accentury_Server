@@ -423,6 +423,8 @@ resource "aws_route53_record" "a" {
   zone_id = var.zone_id
   name    = var.domain
   type    = "A"
+  # 계정 이전(2026-12, KAN-377) 때 새 존에 같은 apex 레코드를 손으로 먼저 넣어 두었다. 덮어써서 state로 가져온다.
+  allow_overwrite = true
 
   alias {
     name                   = aws_cloudfront_distribution.this.domain_name
@@ -435,6 +437,8 @@ resource "aws_route53_record" "aaaa" {
   zone_id = var.zone_id
   name    = var.domain
   type    = "AAAA"
+  # 계정 이전(2026-12, KAN-377) 때 새 존에 같은 apex 레코드를 손으로 먼저 넣어 두었다. 덮어써서 state로 가져온다.
+  allow_overwrite = true
 
   alias {
     name                   = aws_cloudfront_distribution.this.domain_name

@@ -1,7 +1,6 @@
 package app.accentury.backend.learning;
 
 import app.accentury.backend.IntegrationTest;
-import app.accentury.backend.RedisTestcontainer;
 import app.accentury.backend.SessionTestFlow;
 import app.accentury.backend.SessionTestFlow.SessionHandle;
 import app.accentury.backend.analysis.AnalysisJobRepository;
@@ -13,7 +12,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -51,7 +49,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 학습 진도와 홈 상태의 실행 가능한 명세 (KAN-268, 명세서 §3.16, §3.17, §3.20) - 실제 PostgreSQL과 Redis 위에서 가짜 IdP로
+ * 학습 진도와 홈 상태의 실행 가능한 명세 (KAN-268, 명세서 §3.16, §3.17, §3.20) - 실제 PostgreSQL 위에서 가짜 IdP로
  * 돈다.
  * <p>
  * 코스와 세트는 발행본({@link IntonationLearningRegistry}, {@link WordLearningRegistry})에서 읽는다 - id를 리터럴로 박지 않는
@@ -59,7 +57,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * 심는다 (채점 경로 자체는 {@code IntonationScoringApiTest}가 본다).
  */
 @AutoConfigureMockMvc
-@Import(RedisTestcontainer.class)
 @TestPropertySource(properties = "accentury.auth.fake-idp=true")
 class LearningProgressApiTest extends IntegrationTest {
 

@@ -3,18 +3,16 @@
 # 이 전에는 state 읽기, 학습 음성 다운로드, 시크릿 조회를 누가 했는지 남지 않았다. CloudTrail 이벤트 기록은
 # 90일만 콘솔에서 보이고 데이터 이벤트(S3 객체 읽기)는 아예 없다.
 #   - 관리 이벤트 trail 1개: 읽기와 쓰기 모두, 전 리전, 로그 파일 검증. 계정의 첫 관리 이벤트 trail은 무료다.
-#   - S3 데이터 이벤트: 음성 버킷(voice.tf), 옛 staging 학습 버킷, tfstate 버킷(state)만. 객체 이벤트 10만 건당 0.10달러라 버킷을 좁힌다.
+#   - S3 데이터 이벤트: 음성 버킷(voice.tf)과 tfstate 버킷(state)만. 객체 이벤트 10만 건당 0.10달러라 버킷을 좁힌다.
 #   - GuardDuty: 서울 리전 detector + S3 데이터 이벤트 보호. 첫 30일 무료, 이후 이 규모에서 월 몇 달러로 추정한다.
 
 locals {
   audit_trail_name = "accentury-account-audit"
 
-  # 음성은 두 환경이 함께 쓰는 음성 전용 버킷 하나에 모인다 (KAN-269, voice.tf). 옛 staging 학습 버킷
-  # (accentury-staging-training)은 Terraform 관리에서 빠졌지만 음성이 남아 있어, 사람이 그 버킷을 정리할 때까지
-  # 객체 읽기를 계속 기록한다 (KAN-269 리뷰 P2). 정리된 뒤에 이 줄을 지운다. prod에는 옛 버킷이 없었다.
+  # 음성은 음성 전용 버킷 하나에 모인다 (KAN-269, voice.tf). 옛 staging 학습 버킷은 옛 계정에만 있어
+  # 2026-12 계정 이전(KAN-373) 때 대상에서 뺐다.
   audit_data_event_bucket_arns = [
     aws_s3_bucket.voice.arn,
-    "arn:aws:s3:::accentury-staging-training-${data.aws_caller_identity.current.account_id}",
     aws_s3_bucket.tfstate.arn,
   ]
 
@@ -199,7 +197,8 @@ resource "aws_guardduty_detector_feature" "s3_data_events" {
 
 # detector를 만들면 AWS가 몇 가지 보호 기능을 기본으로 켠다 (2026-10-03 staging 적용 뒤 확인). 쓰는 것만 남기고
 # 상태를 코드로 고정한다 (사용자 결정 2026-10-03):
-#   - RDS_LOGIN_EVENTS: 켬. RDS 로그인 이상(무차별 대입, 낯선 출처)을 본다 - 우리 DB에 실제로 쓸모가 있다.
+#   - RDS_LOGIN_EVENTS: 처음에는 RDS 로그인 이상(무차별 대입, 낯선 출처)을 보려고 켰다. 2026-12 비용 절감(KAN-372)으로
+#     끈다. 아래 rds_login_events 리소스의 주석.
 #   - EKS_AUDIT_LOGS, LAMBDA_NETWORK_LOGS: 끔. EKS와 Lambda를 쓰지 않는다.
 #   - EBS_MALWARE_PROTECTION: 끔. 발견 사항이 생길 때마다 EBS 스캔 요금이 붙는데, AI 호스트는 교체형이라 의심되면
 #     스캔보다 교체가 싸다.
@@ -221,10 +220,13 @@ resource "aws_guardduty_detector_feature" "managed" {
 # plan이 매번 지우려 하므로 이 기능에서만 additional_configuration을 무시한다 (2026-11-12 KAN-310 apply 뒤 확인). 다른
 # 기능의 하위 설정 변화는 그대로 plan에 나온다. 무시하는 동안 콘솔에서 RDS_DATA_RISK를 켜도 plan에 나오지 않으므로, 켜고
 # 끄는 것은 콘솔에서 한다. provider가 이 이름을 받게 되면 additional_configuration 블록으로 끔을 고정하고 무시를 뺀다.
+# RDS 로그인 감시는 끈다 (2026-12 비용 절감, KAN-372). 옛 계정 최근 30일 GuardDuty 예상 요금 5.3달러 중 2.7달러로
+# 가장 컸다. RDS는 퍼블릭 접근이 없고 rds-sg가 backend-sg(와 운영자가 잠시 여는 ai-sg)에서 오는 5432만 받아,
+# 이 감시가 잡을 무차별 로그인 시도가 들어올 길이 좁다. 리소스를 지우면 상태가 그대로 남으므로 DISABLED로 둔다.
 resource "aws_guardduty_detector_feature" "rds_login_events" {
   detector_id = aws_guardduty_detector.this.id
   name        = "RDS_LOGIN_EVENTS"
-  status      = "ENABLED"
+  status      = "DISABLED"
 
   lifecycle {
     ignore_changes = [additional_configuration]

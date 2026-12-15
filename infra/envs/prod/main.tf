@@ -53,7 +53,6 @@ module "data" {
   env                 = var.env
   private_subnet_ids  = module.network.private_subnet_ids
   rds_sg_id           = module.network.rds_sg_id
-  redis_sg_id         = module.network.redis_sg_id
   instance_class      = var.db_instance_class
   deletion_protection = var.db_deletion_protection
   skip_final_snapshot = var.db_skip_final_snapshot
@@ -143,9 +142,7 @@ module "config" {
   rds_endpoint               = module.data.endpoint
   rds_master_user_secret_arn = module.data.master_user_secret_arn
   ai_dns_name                = module.network.ai_dns_name
-  # 앱 계정 인증 (KAN-223) - Refresh 저장소 접속과 IdP 값. IdP 값은 콘솔에서 받기 전까지 tfvars의 자리 표시 값이다.
-  redis_host            = module.data.redis_host
-  redis_auth_token      = module.data.redis_auth_token
+  # 앱 계정 인증 (KAN-223) - IdP 값. 콘솔에서 받기 전까지 tfvars의 자리 표시 값이다.
   auth_google_client_id = var.auth_google_client_id
   auth_apple_bundle_id  = var.auth_apple_bundle_id
   auth_kakao_app_id     = var.auth_kakao_app_id
@@ -284,6 +281,7 @@ module "deploy" {
   github_app_repository       = var.github_app_repository
   ssm_prefix                  = var.ssm_prefix
   ci_image_push               = var.ci_image_push
+  github_build_environment    = var.github_build_environment
   web_bucket_arn              = module.edge.web_bucket_arn
   cloudfront_distribution_arn = module.edge.distribution_arn
 
@@ -355,8 +353,7 @@ module "slack_alerts" {
 locals {
   translation_record_bucket_name = "accentury-translator-prompt-${data.aws_caller_identity.current.account_id}"
   translation_record_reader_principal_arns = coalesce(var.translation_record_reader_principal_arns, [
-    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/accentury-cli",
-    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/jaeyoung",
+    "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/accentury_admin",
     "arn:aws:iam::${data.aws_caller_identity.current.account_id}:user/seongju",
   ])
 }

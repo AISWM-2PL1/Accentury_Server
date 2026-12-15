@@ -1,20 +1,19 @@
 # backend
 
-Spring Boot 4.1 (Java 25) + PostgreSQL 16 + Redis 7. 앱과 웹이 부르는 레벨테스트 API(세션, 업로드, 결과, 후기)와
+Spring Boot 4.1 (Java 25) + PostgreSQL 16. 앱과 웹이 부르는 레벨테스트 API(세션, 업로드, 결과, 후기)와
 AI 서버 호출, 앱 전용 계정 API(소셜 로그인, 추가 정보, 탈퇴)와 학습 API(단어, 억양, 진도와 홈, 별과 구간 열림), 번역 API,
-관리자 API(`/admin/v0`)를 맡는다. Redis는 Refresh 토큰과 번역 일일 한도에만 쓴다. API 정본은 Notion
+관리자 API(`/admin/v0`)를 맡는다. Refresh 토큰과 하루 한도 카운터도 PostgreSQL 표다. API 정본은 Notion
 "App-Backend API 명세서"이고, 인프라와 배포는 [`infra/README.md`](../infra/README.md)가 정본이다.
 
 ## 로컬 실행
 
 ```
-docker compose up -d      # PostgreSQL 16 (accentury / postgres / local, 127.0.0.1:5432) + Redis 7 (127.0.0.1:6379)
+docker compose up -d      # PostgreSQL 16 (accentury / postgres / local, 127.0.0.1:5432)
 ./gradlew bootRun         # 기동 시 Flyway가 스키마와 발행본을 만든다
-./gradlew test            # Testcontainers PostgreSQL과 Redis(redis:7) - Docker가 떠 있어야 한다
+./gradlew test            # Testcontainers PostgreSQL - Docker가 떠 있어야 한다
 ```
 
-AI 서버 없이도 기동한다 (`accentury.analysis.ai-base-url` 미설정 = 전달하지 않는 개발 모드). Redis도 연결을 첫
-사용 때 맺으므로 없어도 기동하고, Redis를 쓰는 로그인, refresh, 번역 일일 한도만 실패한다. 설정 값과 그 이유는 전부
+AI 서버 없이도 기동한다 (`accentury.analysis.ai-base-url` 미설정 = 전달하지 않는 개발 모드). 설정 값과 그 이유는 전부
 `src/main/resources/application.yml` 주석에 있다.
 
 ### 로그인 필수 API를 로컬에서 돌리기
@@ -41,7 +40,7 @@ AI 서버로 보내므로 `accentury.analysis.ai-base-url`과 `accentury.analysi
 조회, 로그아웃, 탈퇴만 부를 수 있고 학습 API와 계정 세션 생성은 403 `AUTH_GUEST_NOT_ALLOWED`다. 같은 IP(IPv6는 /64 대역)는 하루 10개까지
 만들 수 있고(429 `AUTH_GUEST_LIMIT_EXCEEDED`), 살아 있는 Refresh가 없는 게스트 계정은 정리 잡이 6시간마다 지운다.
 
-루트 `docker compose up -d --build`(로컬 풀스택)는 fake-idp와 jwt-secret을 이미 켜 두고 가짜 AI와 Redis까지
+루트 `docker compose up -d --build`(로컬 풀스택)는 fake-idp와 jwt-secret을 이미 켜 두고 가짜 AI까지
 같이 띄운다 (번역 API 키는 없다). 루트 compose의 DB는 5433이라 이 디렉터리의 개발 DB(5432)와 겹치지 않는다.
 
 ## Flyway 마이그레이션
@@ -79,6 +78,7 @@ AI 서버로 보내므로 `accentury.analysis.ai-base-url`과 `accentury.analysi
 | `V20__in_gn_2026_11_1_app_curriculum.sql` | 억양 학습 발행본 in-gn-2026.11.1, 앱 학습 구간 5개 x 코스 5개 x 카드 3장 |
 | `V21__wd_gn_2026_11_1_app_curriculum.sql` | 단어 학습 발행본 wd-gn-2026.11.1, 앱 학습 구간 5개 x 세트 4개 x 문항 3개 |
 | `V22__word_attempt_answer_timeout.sql` | 단어 답안의 보기 null 허용, 시간 초과 답안 |
+| `V23__refresh_token_and_quota.sql` | Refresh 토큰, 게스트 발급 하루 상한, 번역 일일 한도 카운터 표 |
 
 | 상황 | 하는 일 |
 | --- | --- |

@@ -7,9 +7,9 @@
  * Spring Security는 들이지 않는다. 보호할 경로가 다섯(프로필, 내 정보, 로그아웃, 탈퇴, 세션 생성의 계정 귀속)뿐이라
  * 필터 체인보다 컨트롤러 인자({@link AuthenticatedUser}) 하나가 싸다 - 관리자 API의 {@code AdminAuth}와 같은 판단이다.
  * <p>
- * 저장소는 둘이다. 계정({@link AppUser})은 PostgreSQL이고, Refresh 토큰({@link RefreshTokens})은 Redis다.
- * Redis가 죽어도 익명 응시는 살아 있어야 하므로(NFR-AV-02) Redis 장애는 로그인, refresh, 로그아웃의
- * 503 {@code AUTH_STORE_UNAVAILABLE}로만 드러난다.
+ * 계정({@link AppUser})과 Refresh 토큰({@link RefreshTokens})은 모두 PostgreSQL이다 (2026-12 전까지 Refresh는
+ * Redis였다, KAN-382). 토큰 저장소 호출이 실패하면 로그인, refresh, 로그아웃은 503 {@code AUTH_STORE_UNAVAILABLE}이다 -
+ * 앱은 refresh가 401일 때만 로그아웃하므로 잠깐의 장애가 로그인을 지우지 않는다.
  * <p>
  * 로그에는 이메일, 이름, 생년월일, IdP 토큰, JWT, Refresh 원문을 남기지 않는다 (§2.6, NFR-SC-07).
  */

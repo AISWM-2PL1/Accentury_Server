@@ -32,11 +32,11 @@ infra/
                       state 백엔드(S3), ECR 리포지토리 3개, GitHub OIDC 공급자, ECS 서비스 연결 역할,
                       음성 전용 버킷 accentury-voice-<계정>(voice.tf), CloudTrail과 GuardDuty(audit.tf)
   modules/
-    network/          VPC, 서브넷, 보안 그룹 6종(alb, backend, rds, redis, ai_alb, ai), 내부 호출용 프라이빗 DNS 영역
-    data/             RDS PostgreSQL 16, ElastiCache Redis 7.1 복제 그룹 - Refresh 토큰과 번역 일일 한도
+    network/          VPC, 서브넷, 보안 그룹 5종(alb, backend, rds, ai_alb, ai), 내부 호출용 프라이빗 DNS 영역
+    data/             RDS PostgreSQL 16
     fargate/          backend ECS Fargate 서비스 - 클러스터, 태스크 정의, 서비스, 실행 역할과 태스크 역할, 로그 그룹, 목표 추적 오토스케일링 min 1 max 3
     ai-host/          ai 전용 EC2 - ASG(min 1 max 3), 내부 ALB, 부팅 자산 S3 버킷, 운영 compose, 기동 스크립트, systemd 유닛, egress 가드와 health 타이머
-    ai-ami/           ai 호스트 사전 적재 AMI용 EC2 Image Builder 파이프라인. 만들었지만 쓰지 않는다 (prod만 켬)
+    ai-ami/           ai 호스트 사전 적재 AMI용 EC2 Image Builder 파이프라인. 쓰지 않아 두 환경 모두 꺼 두었다
     config/           backend, ai 환경 변수의 정본인 SSM 파라미터와 시크릿 (write-only 시크릿은 state에 값이 없다)
     edge/             internal ALB(대상 그룹 ip), VPC 오리진, CloudFront, web S3 버킷
     waf/              CloudFront 앞단 웹 ACL. us-east-1 프로바이더로 호출한다
@@ -66,7 +66,7 @@ diff -r infra/envs/staging infra/envs/prod
 ## 구성도
 
 요청은 위에서 아래로 한 줄로만 내려가고, 각 단계는 바로 앞 단계의 보안 그룹만 허용한다 (참조 사슬).
-인터넷에서 ALB, 8080, 8000, 5432, 6379에 직접 닿을 길이 없고, ai는 ai 내부 ALB만 8000으로 부를 수 있으며
+인터넷에서 ALB, 8080, 8000, 5432에 직접 닿을 길이 없고, ai는 ai 내부 ALB만 8000으로 부를 수 있으며
 backend는 요청마다 공유 시크릿 헤더를 싣는다.
 
 ```
@@ -104,38 +104,33 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   │   서비스 backend  태스크 1~3개(요청 수 목표 추적), 롤링 배포, 회로 차단기 + 자동 롤백          │
   │   태스크 정의 accentury-{env}-backend  0.5 vCPU / 2 GB, x86_64   │
   │   ┌──────────────┐  awsvpc ENI + 퍼블릭 IP                      │
-  │   │ backend :8080│ Spring Boot, secrets = SSM (staging 28개, prod 29개), 로그 → CloudWatch │
-  │   └──┬───┬───┬───┘  stopTimeout 120초, 회로 상태 지표              │
-  └──────┼───┼───┼────────────────────────────────────────────────┘
-         │   │   │ http://ai.accentury.internal:8000 (= ai 내부 ALB alias)
-         │   │   │ + X-Accentury-Internal-Token (ai-alb-sg: backend-sg만 8000)
-         │   │   ▼
-         │   │  내부 ALB accentury-{env}-ai-alb ── 대상 그룹 8000 (least_outstanding_requests)
-         │   │   │ (ai-sg: ai-alb-sg만 8000)
-         │   │   ▼
-         │   │  ┌──────────────────────────────────────────────────────┐
-         │   │  │ ai 호스트 EC2 c7i.large x86, ASG min 1 max 3             │
-         │   │  │   PROCESSING >= 10 이면 +1, <= 1 이면 -1               │
-         │   │  │   루트 40GiB, ai 컨테이너 mem_limit 3g                 │
-         │   │  │   iptables DOCKER-USER: 컨테이너 → VPC 밖 egress DROP  │
-         │   │  │   IMDSv2 hop limit 1, health 타이머 → CloudWatch       │
-         │   │  │   docker compose (docker-compose.ai.yml)               │
-         │   │  │   ┌────────────────┐                                   │
-         │   │  │   │ ai :8000        │ FastAPI 워커 1 + 실모델 워커 프로세스 1 │
-         │   │  │   └────────────────┘                                   │
-         │   │  └──────────────────────────────────────────────────────┘
-         │   │ 6379 TLS (redis-sg: backend-sg만)
-         │   ▼
-         │  ┌──────────────────────────────────────────────────────┐
-  사설   │  │ ElastiCache Redis 7.1 cache.t4g.micro, 노드 1개          │
-  서브넷 │  │   Refresh 토큰, 번역 일일 한도                         │
-         │  └──────────────────────────────────────────────────────┘
+  │   │ backend :8080│ Spring Boot, secrets = SSM (staging 26개, prod 27개), 로그 → CloudWatch │
+  │   └──┬───────┬───┘  stopTimeout 120초, 회로 상태 지표              │
+  └──────┼───────┼────────────────────────────────────────────────┘
+         │       │ http://ai.accentury.internal:8000 (= ai 내부 ALB alias)
+         │       │ + X-Accentury-Internal-Token (ai-alb-sg: backend-sg만 8000)
+         │       ▼
+         │      내부 ALB accentury-{env}-ai-alb ── 대상 그룹 8000 (least_outstanding_requests)
+         │       │ (ai-sg: ai-alb-sg만 8000)
+         │       ▼
+         │      ┌──────────────────────────────────────────────────────┐
+         │      │ ai 호스트 EC2 c7i.large x86, ASG min 1 max 3             │
+         │      │   PROCESSING >= 10 이면 +1, <= 1 이면 -1               │
+         │      │   루트 40GiB, ai 컨테이너 mem_limit 3g                 │
+         │      │   iptables DOCKER-USER: 컨테이너 → VPC 밖 egress DROP  │
+         │      │   IMDSv2 hop limit 1, health 타이머 → CloudWatch       │
+         │      │   docker compose (docker-compose.ai.yml)               │
+         │      │   ┌────────────────┐                                   │
+         │      │   │ ai :8000        │ FastAPI 워커 1 + 실모델 워커 프로세스 1 │
+         │      │   └────────────────┘                                   │
+         │      └──────────────────────────────────────────────────────┘
          │ 5432 (rds-sg: backend-sg만)
-         ▼
+         ▼  사설 서브넷 x2 (AZ a, c)
   ┌──────────────────────────────────────────────────────────┐
   │ RDS PostgreSQL 16  db.t4g.micro, 단일 AZ, 백업 7일          │
   │   마스터 비밀번호 = Secrets Manager 관리형                 │
   │   스키마 = Flyway 마이그레이션                              │
+  │   Refresh 토큰, 게스트 발급 상한, 번역 일일 한도 테이블     │
   └──────────────────────────────────────────────────────────┘
 
 밖으로 거는 연결 (퍼블릭 서브넷 + 퍼블릭 IP라 NAT도 VPC 엔드포인트도 없다)
@@ -153,14 +148,15 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   ├─ ECR accentury/backend, accentury/ai (commit SHA 태그)
   └─ ECR accentury/ai-model (실모델 베이스 이미지, 모델 해시 태그, 사람이 push)
 
-배포 파이프라인 (GitHub Actions, OIDC, 환경별 역할 modules/deploy)
+배포 파이프라인 (GitHub Actions, OIDC, modules/deploy의 빌드 역할과 prod 배포 역할)
   이미지 deploy.yml
-    Dev 병합     → 이미지 빌드 → ECR push(SHA) → SSM IMAGE_TAG 갱신
+    Dev 병합     → 이미지 빌드 → ECR push(SHA)
+                   → 러너 검증(올린 backend + 가짜 AI compose 풀스택 스모크, 실모델 ai 3GiB 상한 기동) → verified 태그
+    Release 병합 → 재빌드 없이 Dev 이력의 최신 빌드 SHA(verified 필수) → (environment 승인) → SSM IMAGE_TAG 갱신
                    → ai 호스트 Run Command reload → healthy
                    → backend 태스크 정의 리비전 등록 → ecs update-service → rolloutState COMPLETED
-                   → 실패 시 역순 롤백(backend 직전 태스크 정의, ai 직전 SHA) → E2E 스모크 → verified 태그
-    Release 병합 → 재빌드 없이 Dev 이력의 최신 빌드 SHA(verified 필수) → (environment 승인) → prod 반영 → E2E 스모크
-    롤백         → 수동 실행에 이전 SHA 입력, 같은 절차
+                   → 실패 시 역순 롤백(backend 직전 태스크 정의, ai 직전 SHA) → E2E 스모크
+    롤백         → 수동 실행(prod)에 이전 SHA 입력, 같은 절차
   웹 번들은 Accentury_App의 web-deploy.yml이 S3 업로드 + CloudFront 무효화를 한다
 
 운영
@@ -168,7 +164,7 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   ├─ ai 호스트 스케일링 경보 2개 (ASG 정책용)
   ├─ 슬랙 Chatbot: 인프라 알림 채널, 스케일링 알림(EventBridge → Lambda scale_notify),
   │    음성 수집 리포트(Scheduler → Lambda voice_report, prod만)
-  ├─ 감사: CloudTrail(관리 이벤트), GuardDuty(S3 보호, RDS 로그인, 심각도 4 이상은 인프라 알림 채널로)
+  ├─ 감사: CloudTrail(관리 이벤트), GuardDuty(S3 보호, 심각도 4 이상은 인프라 알림 채널로)
   └─ Terraform: bootstrap + envs/{staging,prod}
      같은 모듈 x 2환경, 차이는 tfvars뿐. staging은 쓰지 않을 때 수동으로 끈다(destroy 아님, docs/ops/teardown.md)
 ```
@@ -185,14 +181,14 @@ Terraform 입력의 차이는 `diff -r infra/envs/staging infra/envs/prod`가 �
 | RDS 엔드포인트 | `accentury-staging.<id>.ap-northeast-2.rds.amazonaws.com` | `accentury-prod.<id>...` | `SPRING_DATASOURCE_URL` (apply 후 output `rds_endpoint`) |
 | RDS 마스터 시크릿 | `rds!db-<staging uuid>` | `rds!db-<prod uuid>` | `SPRING_DATASOURCE_URL`의 `secretsManagerSecretId`, backend 태스크 역할 정책 |
 | SSM 경로 | `/accentury/staging/*` | `/accentury/prod/*` | backend 실행 역할 정책과 태스크 정의 secrets, ai 호스트 역할 정책과 기동 스크립트, backend 태스크 정의의 `IMAGE_TAG` 조회 |
-| backend secrets 개수 | 28개 | 29개 | prod만 `ACCENTURY_TRANSLATION_RECORDBUCKET`이 더 있다 (`modules/config/outputs.tf`의 `parameter_names`) |
+| backend secrets 개수 | 26개 | 27개 | prod만 `ACCENTURY_TRANSLATION_RECORDBUCKET`이 더 있다 (`modules/config/outputs.tf`의 `parameter_names`) |
 | RDS 삭제 보호, 최종 스냅샷 | 없음, 생략 | 켬, 남김 | `db_deletion_protection`, `db_skip_final_snapshot` |
 | 배포 역할 ECR push | 허용 | 불가 | `ci_image_push` - `modules/deploy` image-deploy 정책 (승격 모델) |
 | 번역 기록 S3 | 끔 | 켬 | `translation_records_enabled` - 버킷 `accentury-translator-prompt-<계정>`(prevent_destroy), 태스크 역할 PutObject, SSM `ACCENTURY_TRANSLATION_RECORDBUCKET` |
 | 음성 수집 리포트 | 끔 | 켬 | `voice_report_enabled` - slack-alerts 모듈의 리포트 Lambda와 Scheduler |
-| 슬랙 채널 설정 소유 | 소유 안 함 | 소유, staging 경보도 구독 | `slack_channel_configs_enabled`, `slack_infra_alerts_peer_envs = ["staging"]`. 채널당 Chatbot 설정이 1개라 prod가 갖는다 |
+| 슬랙 채널 설정 소유 | 소유 안 함 | 소유 | `slack_channel_configs_enabled`, `slack_infra_alerts_peer_envs = []`. 채널당 Chatbot 설정이 1개라 prod가 갖는다. 다른 환경 토픽은 붙이지 않는다(staging을 다시 지으면 `["staging"]`) |
 | GuardDuty 결과 슬랙 알림 | 끔 | 켬 | `slack_guardduty_findings_enabled` - slack-alerts 모듈의 GuardDuty 결과 규칙, 대상, infra 토픽 정책의 `events.amazonaws.com` 허용, 전달 실패 경보. GuardDuty가 계정 단위라 한 환경만 켠다 |
-| AI AMI 파이프라인 | 끔 | 켬(수동 실행, 쓰지 않음) | `ai_ami_pipeline_enabled` - `modules/ai-ami` |
+| AI AMI 파이프라인 | 끔 | 끔 | `ai_ami_pipeline_enabled` - `modules/ai-ami`. 구운 AMI를 쓰지 않아 두 환경 모두 끈다. 다시 실험할 때만 prod에서 켠다 |
 
 두 환경이 같은 값이라 표에서 뺀 것: backend 태스크 0.5 vCPU / 2 GB와 오토스케일링 1~3(`modules/fargate` 기본값), AI 호스트
 c7i.large와 루트 40GiB(`ai_instance_type`, `ai_root_volume_size`), AI ASG max 3(`ai_max_size`), 음성 저장(`training_bucket_enabled`,
