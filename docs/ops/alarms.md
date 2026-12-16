@@ -4,10 +4,8 @@ CloudWatch 경보 전체 목록, 이메일(SNS)과 슬랙(AWS Chatbot) 알림 �
 
 관련 코드:
 
-- [`infra/modules/monitoring/main.tf`](../../infra/modules/monitoring/main.tf) - SNS 토픽 `accentury-{env}-alerts`, 이메일 구독, 경보 16개
+- [`infra/modules/monitoring/main.tf`](../../infra/modules/monitoring/main.tf) - SNS 토픽 `accentury-{env}-alerts`, 이메일 구독, 경보 15개
 - [`infra/modules/monitoring/outputs.tf`](../../infra/modules/monitoring/outputs.tf) - `alarm_names`, `alerts_topic_arn`
-- [`infra/modules/ai-host/main.tf`](../../infra/modules/ai-host/main.tf) - AI ASG 확대, 축소 경보 2개
-- [`infra/modules/fargate/main.tf`](../../infra/modules/fargate/main.tf) - backend 목표 추적 오토스케일링(경보 2개는 AWS가 만든다)
 - [`infra/modules/ai-host/ai-health-metric.sh`](../../infra/modules/ai-host/ai-health-metric.sh) - `accentury/ai` 지표를 올리는 호스트 타이머
 - [`infra/modules/slack-alerts`](../../infra/modules/slack-alerts) - 슬랙 토픽, Chatbot 채널 설정, EventBridge 규칙, Lambda `scale_notify`와 `voice_report`, Scheduler, GuardDuty 결과 규칙과 전달 실패 경보(prod만, KAN-310)
 - `infra/envs/*/variables.tf` - `alert_email`, `slack_team_id`, `slack_infra_alerts_channel_id`, `slack_daily_user_channel_id` 기본값
@@ -19,9 +17,9 @@ CloudWatch 경보 전체 목록, 이메일(SNS)과 슬랙(AWS Chatbot) 알림 �
 
 prod는 무인으로 돈다. 서버가 죽은 것을 사용자보다 먼저 알아야 하므로 SNS 토픽
 하나(`accentury-{env}-alerts`)에 이메일 구독을 걸고 CloudWatch 경보를 붙인다. 두 환경 각 1벌이다.
-경보 이름은 전부 `accentury-{env}-` 접두사가 붙는다. 아래 표는 2026-10-29 코드 기준이다.
+경보 이름은 전부 `accentury-{env}-` 접두사가 붙는다. 아래 표는 2026-12-16 코드 기준이다 (KAN-381).
 
-### monitoring 모듈 (16개, 알림 경보)
+### monitoring 모듈 (15개, 알림 경보)
 
 전부 같은 토픽으로 ALARM과 OK 양쪽을 알린다. 해제 알림이 없으면 아직 죽어 있는지를 콘솔에서 확인해야 하기 때문이다. "슬랙"은 `#infra-alerts`에도 가는 경보다.
 
@@ -32,8 +30,7 @@ prod는 무인으로 돈다. 서버가 죽은 것을 사용자보다 먼저 알�
 | `rds-free-storage` | `FreeStorageSpace` | 5분 최소 < 2GiB | `missing` | | KAN-134 |
 | `backend-cpu-high` | `AWS/ECS` `CPUUtilization` (ClusterName + ServiceName) | 1분 평균 >= 80%가 5회 연속 | `notBreaching` | | KAN-165 |
 | `backend-mem-high` | `AWS/ECS` `MemoryUtilization` (ClusterName + ServiceName) | 1분 평균 >= 85%가 3회 연속 | `notBreaching` | | KAN-165 |
-| `ai-alb-no-healthy-host` | `AWS/ApplicationELB` `HealthyHostCount` (AI 내부 ALB 대상 그룹) | 1분 최소 < 1이 3회 연속 | `breaching` | | KAN-201 |
-| `ai-unhealthy` | `accentury/ai` `Healthy` (차원 env, ai 호스트 타이머) | 1분 최대 < 1이 3회 연속 | `breaching` | | KAN-36, 통계는 KAN-201 |
+| `ai-unhealthy` | `accentury/ai` `Healthy` (차원 env, ai 호스트 타이머) | 1분 최대 < 1이 3회 연속 | `breaching` | | KAN-36, 통계는 KAN-201, 정본은 KAN-381 |
 | `ai-circuit-open` | `accentury/backend` `accentury.ai.circuit.state.value` (차원 env, backend Micrometer) | 1분 최대 >= 2(열림)가 2회 연속 | `notBreaching` | | KAN-36 |
 | `ai-disk-high` | `accentury/ai` `RootDiskUsedPercent` (차원 env, ai 호스트 타이머) | 1분 최대 >= 80%가 3회 연속 | `notBreaching` | 예 | KAN-36 B단계 |
 | `ai-mem-high` | `accentury/ai` `MemoryUsedPercent` (차원 env, 호스트 대비, ai 호스트 타이머) | 1분 최대 >= 82%가 2회 연속 | `notBreaching` | | KAN-36 B단계, KAN-370 |
@@ -44,24 +41,11 @@ prod는 무인으로 돈다. 서버가 죽은 것을 사용자보다 먼저 알�
 | `translation-quota-exhausted` | `accentury.translation.llm.calls.count` (outcome rate_limited) | 5분 합 > 0 | `notBreaching` | | KAN-266 |
 | `result-wait-high` | `accentury.result.wait.percentile.value` (phi 0.95) | 1분 최대 >= 30초가 3회 연속 | `notBreaching` | 예 | KAN-284 |
 
-앞의 열 개는 "서버가 죽었다"를 알리는 층이고, 뒤의 여섯 개는 "서버는 살아 있는데 파이프라인이 고장 났다"를 보는 관측성 층이다. 관측성 경보의 임계 근거와 지표는 [observability.md](./observability.md)에 있다.
+앞의 아홉 개는 "서버가 죽었다"를 알리는 층이고, 뒤의 여섯 개는 "서버는 살아 있는데 파이프라인이 고장 났다"를 보는 관측성 층이다. 관측성 경보의 임계 근거와 지표는 [observability.md](./observability.md)에 있다.
 
-AI 호스트가 내부 ALB 뒤에 있으므로(KAN-201) "받아 줄 healthy AI가 없다"의 정본은 `ai-alb-no-healthy-host`다. 대상 그룹 상태 검사가 준비 상태 게이트(`/internal/v0/health`, 워밍업 전 503)를 보므로 모델이 적재된 대상만 센다. `ai-unhealthy`는 ALB나 대상 그룹 자체가 사라진 경우까지 덮는 이중 안전망이다. 통계가 Maximum인 이유는 인스턴스가 여럿이면 같은 차원(env)으로 섞여 올라오기 때문이고, `Maximum < 1`은 "어느 인스턴스도 healthy가 아니다"라는 뜻이다.
+"받아 줄 healthy AI가 없다"의 정본은 `ai-unhealthy`다 (KAN-381 - 내부 ALB가 있던 동안에는 대상 그룹의 `ai-alb-no-healthy-host`였다). 호스트 타이머가 준비 상태 게이트(`/internal/v0/health`, 워밍업 전 503)를 1분마다 찔러 올리는 값이라 모델이 적재된 인스턴스만 1이다. 같은 타이머가 같은 기준(3회 연속)으로 ASG에 Unhealthy를 알려 인스턴스를 교체한다 ([ai-host.md "이름 등록과 교체"](ai-host.md#이름-등록과-교체-kan-381)). 통계가 Maximum인 이유는 instance refresh 동안 잠시 2대가 같은 차원(env)으로 섞여 올라오기 때문이고, `Maximum < 1`은 "어느 인스턴스도 healthy가 아니다"라는 뜻이다.
 
 `ai-unhealthy`, `ai-disk-high`, `ai-mem-high`, `ai-temp-residue`의 지표는 ai 호스트의 systemd 타이머(`ai-health-metric.sh`)가 1분마다 `aws cloudwatch put-metric-data`로 올린다(호스트 역할의 PutMetricData는 네임스페이스 `accentury/ai`로만 허용, CloudWatch agent 없음). 지표는 health와 무관하게 호스트가 뜬 직후부터 나간다. backend 지표(`accentury/backend`)는 Micrometer CloudWatch 레지스트리(`CloudWatchMetricsConfig`, 배포 프로파일에서만)가 `accentury.*`만 1분마다 올리고, 게이지는 이름에 `.value`가 붙는다. 회로 상태 값은 0 닫힘, 1 반열림, 2 열림이다.
-
-### ai-host 모듈 (2개, 스케일링 경보)
-
-알림이 아니라 ASG 스텝 스케일링 정책을 부른다. 메일은 가지 않고, 스케일 결과는 슬랙 `#infra-alerts`에 Lambda `scale_notify`가 알린다(아래 슬랙 절).
-
-| 경보 | 지표 | 조건 | 동작 |
-| --- | --- | --- | --- |
-| `ai-scale-out` | `accentury.analysis.processing.value` (Maximum) | 1분 최대 >= 10이 1회 | +1 (워밍업 300초 동안 재확대 안 함) |
-| `ai-scale-in` | `accentury.analysis.processing.value` (Maximum) | 1분 최대 <= 1이 15회 연속 | -1 (min까지) |
-
-### backend 오토스케일링 경보 (2개, AWS 생성)
-
-`modules/fargate`의 목표 추적 정책(`ALBRequestCountPerTarget`)이 AlarmHigh(1분 x 3회), AlarmLow(1분 x 15회) 두 경보를 스스로 만든다. Terraform 리소스가 아니고 `alarm_names`에도 없다. 이름은 output `backend_autoscaling_alarm_names`로 본다.
 
 ### slack-alerts 모듈 (1개, prod만)
 
@@ -74,7 +58,7 @@ GuardDuty 결과를 `#infra-alerts`로 보내는 규칙의 전달 실패를 본�
 
 ### 결측 처리와 해제의 특성
 
-- `no-healthy-target`, `ai-alb-no-healthy-host`, `ai-unhealthy`는 결측을 장애로 센다. 그래서 스택을 새로 apply한 직후와 ai 인스턴스 교체 직후 몇 분은 한 번 울고, 대상이 뜨면 OK 알림이 따라온다.
+- `no-healthy-target`, `ai-unhealthy`는 결측을 장애로 센다. 그래서 스택을 새로 apply한 직후와 ai 인스턴스 교체 직후 몇 분은 한 번 울고, 대상이 뜨면 OK 알림이 따라온다.
 - 나머지는 결측을 정상으로 센다. 트래픽이 0인 시간대에는 지표가 나오지 않기 때문이다.
 - `alb-5xx`가 이미 ALARM인 상태에서 트래픽이 완전히 끊기면 해제되지 않고 ALARM에 머물 수 있다. 경보를 다시 평가하려면 데이터포인트가 최소 하나는 필요하다. 정상 요청이 들어오면 OK로 돌아온다.
 - `rds-free-storage`의 `missing`은 staging RDS를 중지한 동안 상태를 바꾸지 않는다는 뜻이다.
@@ -107,7 +91,7 @@ aws cloudwatch describe-alarms \
   --query 'MetricAlarms[].[AlarmName,StateValue,StateReason]' --output table
 ```
 
-output `alarm_names`는 15개만 준다. `translation-quota-exhausted`가 빠져 있다. 전부 보려면 접두사로 조회한다. 이때는 ai 호스트 스케일링 경보 2개도 함께 잡혀 18개다. backend 목표 추적 경보 2개는 이름이 `TargetTracking-`로 시작해 접두사 조회에 잡히지 않는다 (output `backend_autoscaling_alarm_names`).
+output `alarm_names`는 14개만 준다. `translation-quota-exhausted`가 빠져 있다. 전부 보려면 접두사로 조회한다 (monitoring 모듈 15개, prod는 slack-alerts의 `guardduty-delivery-failed`를 더해 16개). AI와 backend의 오토스케일링 경보는 KAN-381에서 정책과 함께 없어졌다.
 
 ```
 aws cloudwatch describe-alarms --alarm-name-prefix accentury-staging- \
@@ -155,11 +139,12 @@ done
 aws ecs update-service --cluster accentury-staging --service backend --desired-count 1
 ```
 
-### AI 경보 (`ai-alb-no-healthy-host`, `ai-unhealthy`, `ai-circuit-open`)
+### AI 경보 (`ai-unhealthy`, `ai-circuit-open`)
 
 ai 호스트의 컨테이너를 내려서 실증한다. 회로는 backend가 AI 호출에
 연속 5회 실패하면 열리므로(`circuit-failure-threshold: 5`, KAN-28) 컨테이너를 내린 채 녹음 업로드를 5건 이상 보낸다 (E2E
-스모크의 업로드 단계, 또는 앱). `ai-alb-no-healthy-host`와 `ai-unhealthy`는 트래픽 없이 3분 안팎에 선다.
+스모크의 업로드 단계, 또는 앱). `ai-unhealthy`는 트래픽 없이 3분 안팎에 선다. 같은 3분에 호스트가 ASG에 Unhealthy를 알려
+인스턴스 교체가 시작된다 (KAN-381) - 회로 경보만 보고 교체는 보지 않으려면 3분 안에 아래 복구를 보낸다.
 
 ```
 aws ssm send-command --document-name AWS-RunShellScript \
@@ -171,8 +156,8 @@ aws ssm send-command --document-name AWS-RunShellScript \
   --parameters 'commands=["systemctl reload accentury"]'
 ```
 
-ASG 교체는 인스턴스를 강제 종료해 본다. 새 인스턴스가 뜨고 AI 대상 그룹에 등록돼 healthy가 되고
-backend 회로가 닫힐 때까지의 시간을 티켓에 기록한다. 인스턴스가 여러 대면 `Instances[0]`만 종료된다.
+ASG 교체는 위처럼 컨테이너를 3분 넘게 내려 두거나(호스트가 Unhealthy를 알린다) 인스턴스를 강제 종료해 본다. 새 인스턴스가
+뜨고 이름을 넘겨받아(레코드 UPSERT, 시작 수명 주기 훅 완료) backend 회로가 닫힐 때까지의 시간을 티켓에 기록한다.
 
 ```
 id=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names accentury-staging-ai \
@@ -197,7 +182,7 @@ ALARM을 보고, `terraform apply`가 그 드리프트를 되돌리는 것으로
 
 | 채널 | 환경 | 내용 | 경로 |
 | --- | --- | --- | --- |
-| `#infra-alerts` | 두 환경 | AI ASG 오토스케일링 확대와 축소, 시작 실패 | ASG 이벤트 -> EventBridge 규칙 3개 -> Lambda `accentury-{env}-scale-notify`(희망 용량 조회) -> `accentury-{env}-slack-infra-alerts` -> Chatbot |
+| `#infra-alerts` | 두 환경 | AI 인스턴스 교체(시작과 종료)와 시작 실패. KAN-381 전에는 오토스케일링 확대와 축소였다 | ASG 이벤트 -> EventBridge 규칙 3개 -> Lambda `accentury-{env}-scale-notify`(희망 용량 조회) -> `accentury-{env}-slack-infra-alerts` -> Chatbot |
 | `#infra-alerts` | 두 환경 | `ai-disk-high`와 `result-wait-high`(KAN-284)의 ALARM과 OK (이메일도 그대로 간다) | 경보 -> `accentury-{env}-slack-infra-alerts` -> Chatbot |
 | `#infra-alerts` | prod만 (`slack_guardduty_findings_enabled`, GuardDuty는 계정 단위) | GuardDuty 결과 중 심각도 4 이상 (Medium, High, Critical) | GuardDuty -> EventBridge 규칙 `accentury-prod-guardduty-findings` -> `accentury-prod-slack-infra-alerts` -> Chatbot |
 | `#daily-user` | prod만 (`voice_report_enabled`) | 응시 현황 리포트, KST 08시부터 24시까지 짝수 정각 | Scheduler -> Lambda `accentury-prod-voice-report` -> `accentury-prod-slack-daily-user` -> Chatbot |
@@ -205,7 +190,8 @@ ALARM을 보고, `terraform apply`가 그 드리프트를 되돌리는 것으로
 - 배포의 instance refresh(이미지 배포, AMI 교체)가 내는 시작과 종료는 알리지 않는다. 규칙이 이벤트의 `Cause`에
   `instance refresh`가 들어 있으면 거른다. 시작 실패는 원인과 무관하게 알린다.
 - 메시지 머리의 `[staging]`/`[prod]`로 환경을 구분한다. 두 환경이 `#infra-alerts` 하나를 함께 쓴다.
-- 확대와 축소 알림의 제목은 `[prod] AI 호스트 1대 늘었습니다 (현재: 3대)`처럼 변경 뒤 희망 용량을 붙인다. 슬랙 배너에는
+- 1대 고정(KAN-381) 뒤에는 교체할 때 `AI 호스트 1대 늘었습니다 (현재: 1대)`와 `1대 줄었습니다 (현재: 1대)`가 이어서 온다 -
+  문구는 확대와 축소 시절 그대로다. 확대와 축소 알림의 제목은 `[prod] AI 호스트 1대 늘었습니다 (현재: 3대)`처럼 변경 뒤 희망 용량을 붙인다. 슬랙 배너에는
   제목만 보인다. 이벤트에는 대수 필드가 없어(Cause 문장 끝 `from 2 to 3`에만 있다) Lambda `scale_notify`가 ASG의
   `DesiredCapacity`를 조회해 붙이고, 조회가 실패하면 Cause의 숫자로, 그것도 없으면 대수 없이 보낸다. 시작 실패 제목에는
   붙이지 않는다 (희망 용량은 늘었지만 실제로 늘지 않았다). 문구는 `scale_notify/scale_notify.py`의 `TITLES`다.
@@ -287,8 +273,7 @@ aws lambda invoke --function-name accentury-prod-voice-report /dev/stdout
 aws cloudwatch set-alarm-state --alarm-name accentury-staging-ai-disk-high --state-value ALARM --state-reason "KAN-273 실증"
 aws cloudwatch set-alarm-state --alarm-name accentury-staging-ai-disk-high --state-value OK --state-reason "KAN-273 실증"
 
-# 스케일 알림 (staging, 수 분 뒤 축소 경보가 다시 1대로 되돌린다)
-aws autoscaling set-desired-capacity --auto-scaling-group-name accentury-staging-ai --desired-capacity 2
+# 교체 알림 - ASG가 1대 고정이라(KAN-381) 희망 대수를 올려 볼 수 없다. 위 "ASG 교체"로 인스턴스를 바꾸면 종료와 시작 알림이 온다
 ```
 
 GuardDuty 알림은 샘플 결과로 시험한다. 샘플은 실제 리소스와 무관한 가짜 결과다. 콘솔에서는 제목 앞에 `[SAMPLE]`이
@@ -340,7 +325,7 @@ GuardDuty 알림만 끄려면 prod tfvars의 `slack_guardduty_findings_enabled =
 
 CloudWatch 표준 경보는 개당 월 0.10달러, 지표 math 경보는 지표 수만큼 센다(`alb-5xx`는 2개라 0.20달러). 아래는 2026-09-10 시점(KAN-134, KAN-165, KAN-36의 9종) 산정이다. 경보 9종에 환경당 월 약 1.00달러, 커스텀 지표(`Healthy`, `RootDiskUsedPercent`,
 `MemoryUsedPercent` 3개 + backend `accentury.*` 약 5개)가 이름당 월 0.30달러로 약 2.40달러다. SNS 이메일 알림은 월 1000건까지 무료다. 두 환경
-합산 월 5달러 안팎이라 상시 켜 둔다. 그 뒤 더해진 경보(`ai-alb-no-healthy-host`와 관측성 6종)와 지표의 몫은 [observability.md](./observability.md)의 비용을 본다.
+합산 월 5달러 안팎이라 상시 켜 둔다. 그 뒤 더해진 경보(관측성 6종. KAN-201의 `ai-alb-no-healthy-host`는 KAN-381에서 없앴다)와 지표의 몫은 [observability.md](./observability.md)의 비용을 본다.
 
 슬랙 알림의 EventBridge 규칙과 Scheduler, Lambda(리포트 하루 9회 + 스케일 이벤트마다 1회, 수 초), SNS는 모두 무료 한도 안이다.
 GuardDuty 결과 규칙(KAN-310)도 AWS 서비스가 기본 버스에 내는 이벤트라 EventBridge 요금이 없다. 전달 실패 경보는 prod에

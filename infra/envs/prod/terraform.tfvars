@@ -32,9 +32,6 @@ ai_ami_pipeline_enabled = false
 # 옛 SHA와 새 SHA가 공존하는 데다 pull이 압축 레이어를 임시로 한 벌 더 풀어 순간 최대치가 약 2.5(OS와 docker) +
 # 7 x 2 + 4 = 21GB다. 20GB에서는 pull이 디스크 부족으로 실패할 수 있어(실측 여유 11.8GB) 두 배로 올린다.
 ai_root_volume_size = 40
-# AI 호스트 오토스케일링 상한 (KAN-201, 2026-09-11 결정). 평시 1대, 진행 중 분석 10건 이상인 분이 1번 나오면 +1(KAN-272에서 2분 연속에서 줄였다), 1건 이하
-# 15분 연속이면 -1. 내부 ALB(least_outstanding_requests)가 backend 태스크 3개의 동시 호출을 빈 인스턴스로 나눈다.
-ai_max_size = 3
 
 # 음성 저장 (KAN-201, KAN-269). 음성 저장에 동의한 세션의 음성 WAV와 AI 원점수를 모델 재학습용으로 음성 전용 버킷
 # (accentury-voice-<계정 ID>, bootstrap이 만든다)의 prod/ 접두사 아래에 남긴다. 두 환경 모두 true다

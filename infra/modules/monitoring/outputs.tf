@@ -15,7 +15,6 @@ output "alarm_names" {
     aws_cloudwatch_metric_alarm.rds_free_storage.alarm_name,
     aws_cloudwatch_metric_alarm.backend_cpu_high.alarm_name,
     aws_cloudwatch_metric_alarm.backend_memory_high.alarm_name,
-    aws_cloudwatch_metric_alarm.ai_no_healthy_host.alarm_name,
     aws_cloudwatch_metric_alarm.ai_unhealthy.alarm_name,
     aws_cloudwatch_metric_alarm.ai_circuit_open.alarm_name,
     aws_cloudwatch_metric_alarm.ai_disk_high.alarm_name,

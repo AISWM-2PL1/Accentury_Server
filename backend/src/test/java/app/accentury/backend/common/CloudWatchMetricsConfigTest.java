@@ -71,8 +71,9 @@ class CloudWatchMetricsConfigTest {
                 checked++;
             }
         }
-        // monitoring 7곳(타임아웃 두 사유 포함) + ai-host 확대와 축소 2곳
-        assertTrue(checked >= 9, "경보 지표를 " + checked + "개밖에 읽지 못했다 - 정규식이 Terraform 모양과 어긋났다");
+        // monitoring 7곳(타임아웃 두 사유 포함). ai-host 모듈의 확대와 축소 경보 2곳은 KAN-381에서 없어졌지만, 그 모듈에
+        // 경보가 다시 생기면 함께 검사하도록 파일 목록에는 남겨 둔다.
+        assertTrue(checked >= 7, "경보 지표를 " + checked + "개밖에 읽지 못했다 - 정규식이 Terraform 모양과 어긋났다");
     }
 
     @Test
@@ -102,9 +103,10 @@ class CloudWatchMetricsConfigTest {
     }
 
     @Test
-    void 결과_대기는_백분위_게이지가_읽는_Timer까지_내보낸다() {
-        // 배포에서는 CloudWatch 레지스트리가 유일한 레지스트리다. Timer를 막으면 noop이 되어 백분위 게이지가 생기지 않는다.
-        assertEquals(MeterFilterReply.NEUTRAL, accept(ServiceMetrics.RESULT_WAIT, Tags.empty()));
+    void 결과_대기는_백분위_게이지만_내보낸다() {
+        // Timer는 내보내지 않는 전용 레지스트리에 있다 (ResultWaitMetrics, KAN-381). 혹시 주 레지스트리로 와도 막혀
+        // avg, count, max, sum 4개가 커스텀 지표로 올라가지 않는다.
+        assertEquals(MeterFilterReply.DENY, accept(ServiceMetrics.RESULT_WAIT, Tags.empty()));
         assertEquals(MeterFilterReply.NEUTRAL, accept(ServiceMetrics.RESULT_WAIT + ".percentile", Tags.of("phi", "0.95")));
     }
 

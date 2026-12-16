@@ -196,8 +196,8 @@ module "edge" {
   web_acl_arn         = module.waf.web_acl_arn
 }
 
-# backend - ECS Fargate 서비스 (KAN-165). 0.5 vCPU / 2 GB 온디맨드, 목표 추적 오토스케일링 min 1 max 3 (KAN-168).
-# min/max와 목표값은 두 환경이 같아야 하므로 tfvars가 아니라 모듈 기본값이다.
+# backend - ECS Fargate 서비스 (KAN-165). 0.25 vCPU / 1 GB ARM64 온디맨드, 태스크 1개 고정 (KAN-381 - 그 전 0.5 vCPU / 2 GB
+# x86과 오토스케일링 1~3, KAN-168). 크기와 아키텍처는 두 환경이 같아야 하므로 tfvars가 아니라 모듈 기본값이다.
 # 이미지 태그는 SSM IMAGE_TAG(파이프라인 소유)를 읽으므로 첫 apply 전에 그 파라미터가 있어야 한다 (docs/ops/teardown.md "사전 요건").
 module "fargate" {
   source = "../../modules/fargate"
@@ -210,9 +210,6 @@ module "fargate" {
   metric_namespace           = local.backend_metric_namespace
   target_group_arn           = module.edge.target_group_arn
   alb_listener_arn           = module.edge.https_listener_arn
-  # 목표 추적 지표(ALBRequestCountPerTarget)의 resource_label 재료 (KAN-168).
-  alb_arn_suffix          = module.edge.alb_arn_suffix
-  target_group_arn_suffix = module.edge.target_group_arn_suffix
   # 태스크 정의 secrets로 전부 주입한다 - 실행 역할도 이 목록만 읽는다.
   config_parameter_names = module.config.parameter_names
   # 음성 저장을 켠 환경에만 태스크 역할에 PutObject 문장이 생긴다 - 음성 버킷의 자기 환경 접두사 아래로만이다 (KAN-269).
@@ -222,29 +219,25 @@ module "fargate" {
   translation_record_bucket_arn = var.translation_records_enabled ? aws_s3_bucket.translation_records[0].arn : null
 }
 
-# ai 호스트 - 내부 ALB 뒤 ASG(min 1, max = tfvars ai_max_size)의 전용 추론 EC2 (KAN-36, ALB와 오토스케일링은
-# KAN-201). 인스턴스 유형은 c7i.large(KAN-370, 그 전에는 c7i.xlarge)이고, 루트 볼륨만 실모델 전환(B단계)에서
-# tfvars로 40GB가 된다. 스케일링 기준은 backend 지표(accentury.analysis.processing)라 그 네임스페이스를 넘긴다.
+# ai 호스트 - 1대 고정 ASG의 전용 추론 EC2 (KAN-36, KAN-381 - KAN-201의 내부 ALB와 오토스케일링을 걷어 냈다). 준비된
+# 인스턴스가 backend가 부르는 이름(network 모듈 ai_dns_name)을 자기 사설 IP로 UPSERT한다. 인스턴스 유형은 c7i.large
+# (KAN-370, 그 전에는 c7i.xlarge)이고, 루트 볼륨만 실모델 전환(B단계)에서 tfvars로 40GB가 된다.
 module "ai_host" {
   source = "../../modules/ai-host"
 
-  env                   = var.env
-  vpc_id                = module.network.vpc_id
-  subnet_ids            = module.network.public_subnet_ids
-  security_group_id     = module.network.ai_sg_id
-  alb_security_group_id = module.network.ai_alb_sg_id
-  ami_id                = var.ai_ami_id
-  instance_type         = var.ai_instance_type
-  root_volume_size      = var.ai_root_volume_size
-  max_size              = var.ai_max_size
-  ssm_prefix            = var.ssm_prefix
-  metric_namespace      = local.ai_metric_namespace
+  env               = var.env
+  subnet_ids        = module.network.public_subnet_ids
+  security_group_id = module.network.ai_sg_id
+  ami_id            = var.ai_ami_id
+  instance_type     = var.ai_instance_type
+  root_volume_size  = var.ai_root_volume_size
+  ssm_prefix        = var.ssm_prefix
+  metric_namespace  = local.ai_metric_namespace
   # ai 호스트 역할은 자기 하위 경로(/ai)와 IMAGE_TAG만 읽는다 - 내부 호출 토큰이 먼저 있어야 한다.
-  config_parameter_names   = module.config.ai_parameter_names
-  private_zone_id          = module.network.private_zone_id
-  dns_name                 = module.network.ai_dns_name
-  vpc_cidr                 = var.vpc_cidr
-  scaling_metric_namespace = local.backend_metric_namespace
+  config_parameter_names = module.config.ai_parameter_names
+  private_zone_id        = module.network.private_zone_id
+  dns_name               = module.network.ai_dns_name
+  vpc_cidr               = var.vpc_cidr
 }
 
 # AI 호스트 AMI 사전 적재 파이프라인 (KAN-285). EC2 Image Builder가 최신 AL2023에 docker, compose, 활성 accentury/ai
@@ -307,9 +300,6 @@ module "monitoring" {
   ecs_service_name         = module.fargate.service_name
   ai_metric_namespace      = local.ai_metric_namespace
   backend_metric_namespace = local.backend_metric_namespace
-  # AI 대상 그룹의 healthy 대상 경보 (KAN-201).
-  ai_alb_arn_suffix          = module.ai_host.alb_arn_suffix
-  ai_target_group_arn_suffix = module.ai_host.target_group_arn_suffix
   # ai-disk-high만 슬랙 #infra-alerts에도 보낸다 (KAN-273). 이메일은 그대로다.
   slack_alarm_topic_arns = [module.slack_alerts.infra_alerts_topic_arn]
 }

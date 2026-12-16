@@ -1,12 +1,16 @@
-# AI 추론 전용 EC2 호스트 (KAN-36 A단계) + 앞단 내부 ALB와 오토스케일링 (KAN-201). ASG(min 1, max 3 - tfvars)가
-# 인스턴스(accentury-{env}-ai)를 소유하고, backend가 부르는 고정 이름(ai.accentury.internal)은 이 모듈이 만드는
-# 내부 ALB의 alias다.
+# AI 추론 전용 EC2 호스트 (KAN-36 A단계). ASG가 인스턴스(accentury-{env}-ai)를 1대로 고정해 소유하고 (KAN-381),
+# backend가 부르는 고정 이름(ai.accentury.internal)은 그 인스턴스가 스스로 자기 사설 IP로 UPSERT하는 A 레코드다.
 #
 # backend는 이 호스트에 없다 - ECS Fargate 서비스다 (modules/fargate, KAN-165). KAN-124의 역할별 호스트 모듈
 # (modules/compute, role = backend | ai)에서 backend 역할을 떼어 낸 것이 이 모듈이다. 남은 것은 ai 컨테이너만
-# 띄우고 8000을 발행하는 호스트다. KAN-36에서는 인스턴스가 부팅 시 프라이빗 영역에 자기 A 레코드를 UPSERT했는데
-# (1대 전제 - 2대가 떠도 마지막에 뜬 1대만 호출을 받는다), KAN-201에서 그 자리를 ALB가 맡으면서 UPSERT와 그
-# IAM 문장이 사라졌다. 대상 그룹 상태 검사 실패 시 ASG가 교체한다.
+# 띄우고 8000을 발행하는 호스트다.
+#
+# 이름을 누가 쓰는가: KAN-36에서는 인스턴스가 부팅 때 자기 A 레코드를 UPSERT했고, KAN-201에서 내부 ALB와 오토스케일링
+# (1대에서 3대)이 그 자리를 맡았다. KAN-381(2026-12)에서 ALB(월 약 2.5만 원)와 오토스케일링을 걷어 내고 다시 인스턴스가
+# 레코드를 쓴다. KAN-36과 다른 점은 순서다 - 호스트의 health 타이머(ai-health-metric.sh)가 health 200을 처음 본 뒤에
+# 레코드를 바꾸고, 그다음에 ASG 시작 수명 주기 훅을 완료한다. 그래서 instance refresh는 새 인스턴스가 실제로 호출을
+# 받게 된 뒤에야 옛 인스턴스를 종료한다 (아래 "시작 수명 주기 훅"). EC2는 살아 있는데 AI가 응답하지 않으면 그
+# 타이머가 SetInstanceHealth로 Unhealthy를 알려 ASG가 교체한다 - 대상 그룹 상태 검사가 하던 일이다.
 #
 # 파일들(docker-compose.ai.yml, accentury-up.sh, egress 가드와 health 스크립트)은 부팅 자산 버킷에 두고
 # user_data가 첫 부팅에 /opt/accentury로 내려받으며(KAN-38, 아래 "부팅 자산 S3 버킷"), 환경별 값은 부팅마다
@@ -16,6 +20,9 @@
 
 locals {
   name = "accentury-${var.env}-ai"
+
+  # 새 인스턴스가 준비를 알리는 ASG 시작 수명 주기 훅의 이름 (KAN-381). user_data가 env.conf로 호스트에 넘긴다.
+  launch_hook_name = "ai-ready"
 }
 
 data "aws_caller_identity" "current" {}
@@ -30,7 +37,7 @@ locals {
 # ---- 컨테이너 로그 그룹 (KAN-203) ----
 
 # ai 컨테이너의 stdout과 stderr가 여기 쌓인다. compose의 로깅 드라이버가 json-file이던 동안 로그는 호스트
-# 디스크에만 있었고, ASG가 인스턴스를 교체하면(ai-unhealthy 경보, 시작 템플릿 갱신에 따른 instance refresh)
+# 디스크에만 있었고, ASG가 인스턴스를 교체하면(호스트가 알린 Unhealthy, 시작 템플릿 갱신에 따른 instance refresh)
 # 추론 실패의 원인이 함께 사라졌다 - 실모델 전환(KAN-22) 뒤 그 원인(내용 게이트 판정 실패, 워커 재적재,
 # 시간 초과)은 이 컨테이너 로그에만 있다.
 #
@@ -45,7 +52,7 @@ resource "aws_cloudwatch_log_group" "ai" {
   retention_in_days = var.log_retention_days
 }
 
-# ---- IAM: SSM Session Manager 접속 + ECR pull + 자기 하위 경로 파라미터 읽기 + 지표 + 로그 + A 레코드 ----
+# ---- IAM: SSM Session Manager 접속 + ECR pull + 자기 하위 경로 파라미터 읽기 + 지표 + 로그 + A 레코드 + 자기 ASG에 상태 보고 ----
 
 data "aws_iam_policy_document" "assume" {
   statement {
@@ -83,7 +90,7 @@ locals {
   # (fargate 모듈 실행 역할이 config 파라미터 목록만 허용) - 내부 호출 토큰은 어차피 양쪽이 같은 값이다.
   # 이 목록은 accentury-up.sh가 읽는 이름(get-parameters-by-path /ai, get-parameter IMAGE_TAG)과 짝이다. 아래
   # DenyOtherParameters가 이 목록 밖을 전부 막으므로, 스크립트가 새 이름을 읽게 되면 여기도 함께 늘려야 한다 - 빠뜨리면
-  # 기동이 AccessDenied로 실패하고 대상 그룹 unhealthy로 ASG 교체가 반복된다.
+  # 기동이 AccessDenied로 실패하고, 새 인스턴스는 시작 수명 주기 훅을 완료하지 못해 제한 시간 뒤 버려진다 (KAN-381).
   readable_parameters = [
     "${local.parameter_arn_prefix}/ai",
     "${local.parameter_arn_prefix}/ai/*",
@@ -158,6 +165,54 @@ data "aws_iam_policy_document" "host" {
     sid       = "ReadBootAssets"
     actions   = ["s3:GetObject"]
     resources = ["${aws_s3_bucket.boot.arn}/ai-host/*"]
+  }
+
+  # backend가 부르는 이름을 자기 사설 IP로 바꾼다 (KAN-381, ai-health-metric.sh). 이 영역의 그 이름 하나, A 타입, UPSERT만이다 -
+  # 호스트가 뚫려도 다른 이름을 만들거나 지우지 못한다. 조건 키의 이름은 소문자이고 끝의 점이 없어야 한다 (Route 53 문서
+  # "Using IAM policy conditions for fine-grained access control"). 호스트는 레코드를 읽지 않는다 - 쓰기만 한다.
+  statement {
+    sid       = "RegisterAiRecord"
+    actions   = ["route53:ChangeResourceRecordSets"]
+    resources = ["arn:aws:route53:::hostedzone/${var.private_zone_id}"]
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "route53:ChangeResourceRecordSetsNormalizedRecordNames"
+      values   = [lower(var.dns_name)]
+    }
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "route53:ChangeResourceRecordSetsRecordTypes"
+      values   = ["A"]
+    }
+
+    condition {
+      test     = "ForAllValues:StringEquals"
+      variable = "route53:ChangeResourceRecordSetsActions"
+      values   = ["UPSERT"]
+    }
+  }
+
+  # 자기 ASG에 준비 완료(시작 수명 주기 훅)와 고장(SetInstanceHealth)을 알린다 (KAN-381). 대상 그룹 상태 검사가 하던 두 가지 -
+  # instance refresh가 새 인스턴스의 준비를 기다리는 일과 EC2는 살아 있는데 AI가 응답하지 않는 인스턴스의 교체 - 를 이 둘이
+  # 대신한다. 그룹 ARN의 UUID 자리는 *다 - 같은 이름으로 다시 만든 그룹에도 맞는다 (Auto Scaling IAM 문서의 그룹 ARN 예).
+  statement {
+    sid = "ReportToOwnAsg"
+    actions = [
+      "autoscaling:CompleteLifecycleAction",
+      "autoscaling:SetInstanceHealth",
+    ]
+    resources = ["arn:aws:autoscaling:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:autoScalingGroup:*:autoScalingGroupName/${local.name}"]
+  }
+
+  # 자기 ASG의 인스턴스 상태를 읽는다 (KAN-381, ai-health-metric.sh). 이름을 쓰거나 되찾기 전에 다른 인스턴스가 살아 있는지 본다 -
+  # refresh 워밍업 중에는 두 인스턴스가 함께 살아 있고, 그때 옛 인스턴스가 이름을 도로 가져가면 안 된다. DescribeAutoScalingGroups는
+  # 리소스 수준 제한을 지원하지 않는 읽기 API라 리소스가 *다.
+  statement {
+    sid       = "ReadOwnAsgState"
+    actions   = ["autoscaling:DescribeAutoScalingGroups"]
+    resources = ["*"]
   }
 }
 
@@ -272,6 +327,11 @@ locals {
     # 부팅 자산은 S3에서 받는다 (KAN-38). 해시는 파일 변경을 instance refresh로 잇는 고리다.
     boot_bucket      = aws_s3_bucket.boot.id
     boot_assets_hash = local.boot_assets_hash
+    # health 타이머가 레코드를 쓰고 자기 ASG에 알릴 때 쓰는 이름들 (KAN-381). 위 IAM 문장이 같은 값으로 묶여 있다.
+    asg_name         = local.name
+    launch_hook_name = local.launch_hook_name
+    private_zone_id  = var.private_zone_id
+    ai_dns_name      = lower(var.dns_name)
   })
 
   # 첫 부팅의 accentury-up.sh가 SSM을 읽을 때 config 모듈의 파라미터가 이미 있어야 한다 (KAN-129).
@@ -284,89 +344,26 @@ locals {
   user_data_max_bytes = 16384
 }
 
-# ---- 내부 ALB + 대상 그룹 (KAN-201) ----
+# ---- backend가 부르는 이름 (KAN-36, KAN-201, KAN-381) ----
 
-# backend가 부르는 고정 이름의 실체다. 스킴은 internal이고 SG(network 모듈 ai-alb-sg)가 backend 태스크만
-# 8000에 들인다 - 앞단 CloudFront용 ALB(edge 모듈)와는 별개다. 퍼블릭 서브넷에 두는 이유는 호스트와 같다
-# (사설 서브넷은 NAT가 없다).
-resource "aws_lb" "ai" {
-  name               = "${local.name}-alb"
-  internal           = true
-  load_balancer_type = "application"
-  security_groups    = [var.alb_security_group_id]
-  subnets            = var.subnet_ids
+# KAN-201부터 이 모듈이 내부 ALB의 alias로 만들던 레코드다. KAN-381에서 ALB를 걷어 내며 인스턴스가 자기 사설 IP로
+# UPSERT하는 일반 A 레코드로 돌아갔다 (ai-health-metric.sh). Terraform이 계속 소유하면 plan마다 인스턴스가 쓴 값을
+# alias로 되돌리려 하므로 state에서만 뺀다 - 레코드 자체는 지우지 않는다(destroy = false). 철거 때는 영역(network 모듈)의
+# force_destroy가 함께 지운다. UPSERT 한 번으로 alias가 일반 A로 바뀌고 반대로도 되는 것은 2026-12-16 시험 영역에서
+# 확인했다 - ALB를 다시 둘 때 되돌리기도 UPSERT 한 번이다.
+removed {
+  from = aws_route53_record.ai
 
-  # backend의 읽기 타임아웃(ai-timeout 85초)보다 길어야 한다 - 기본 60초면 AI가 아직 추론 중인 긴 요청을
-  # ALB가 먼저 끊어 504로 돌려주고, backend는 그것을 5xx(SERVER_ERROR)로 보고 재전송해 같은 오디오를 한 번 더
-  # 얹는다. AI 자신의 상한(75초)이 이 값보다 짧으므로 정상 경로에서는 여기까지 오지 않는다.
-  idle_timeout = var.alb_idle_timeout
-
-  tags = { Name = "${local.name}-alb" }
-}
-
-resource "aws_lb_target_group" "ai" {
-  name        = "${local.name}-tg"
-  port        = 8000
-  protocol    = "HTTP"
-  vpc_id      = var.vpc_id
-  target_type = "instance"
-
-  # AI는 추론을 한 번에 하나만 돌린다 (단일 lock, ai/app/track1.py). 라운드 로빈이면 한 대가 추론 중인데
-  # 다음 요청이 또 그 대상으로 가서 lock을 기다리는 동안 다른 대상은 논다 - 진행 중 요청이 가장 적은
-  # 대상을 고르는 알고리즘이 그 겹침을 없앤다.
-  load_balancing_algorithm_type = "least_outstanding_requests"
-
-  # 축소나 교체로 대상이 빠질 때 진행 중 추론(AI 상한 75초)이 끝날 시간 - 그 뒤에야 인스턴스가 종료된다.
-  deregistration_delay = var.deregistration_delay
-
-  health_check {
-    # 인증 예외인 준비 상태 게이트 (ai/app/main.py). 워밍업(모델 적재) 전에는 503 STARTING이라 그때는 대상이
-    # unhealthy로 남고 트래픽이 가지 않는다 - 새 인스턴스가 뜨자마자 요청을 받아 lock 대기로 밀리는 일이 없다.
-    # 기본값(30초 x 5회)이면 새 대상이 트래픽을 받기까지 2분 30초가 더 걸린다.
-    path                = "/internal/v0/health"
-    matcher             = "200"
-    interval            = 15
-    timeout             = 5
-    healthy_threshold   = 2
-    unhealthy_threshold = 3
-  }
-
-  tags = { Name = "${local.name}-tg" }
-}
-
-resource "aws_lb_listener" "ai" {
-  load_balancer_arn = aws_lb.ai.arn
-  port              = 8000
-  protocol          = "HTTP"
-
-  default_action {
-    type             = "forward"
-    target_group_arn = aws_lb_target_group.ai.arn
+  lifecycle {
+    destroy = false
   }
 }
 
-# backend가 부르는 이름 -> 이 ALB (KAN-201). KAN-36에서는 인스턴스가 부팅마다 자기 IP로 UPSERT하던 레코드라
-# state에 없다 - allow_overwrite가 그 잔존 레코드를 덮어쓴다 (첫 apply 한 번, 그 뒤로는 무의미). alias라 TTL이
-# 없고 ALB 노드 IP가 바뀌어도 backend는 이름만 안다. config 모듈의 ACCENTURY_ANALYSIS_AIBASEURL
-# (http://<이 이름>:8000)은 무변경이다.
-resource "aws_route53_record" "ai" {
-  zone_id         = var.private_zone_id
-  name            = var.dns_name
-  type            = "A"
-  allow_overwrite = true
+# ---- 시작 템플릿 + ASG(1대 고정, KAN-381) ----
 
-  alias {
-    name                   = aws_lb.ai.dns_name
-    zone_id                = aws_lb.ai.zone_id
-    evaluate_target_health = false
-  }
-}
-
-# ---- 시작 템플릿 + ASG(min 1, max 3 - tfvars) ----
-
-# 인스턴스 자체가 아니라 ASG가 소유한다 (KAN-36). 대상 그룹 상태 검사 실패 시 자동 교체되고, user_data(compose,
+# 인스턴스 자체가 아니라 ASG가 소유한다 (KAN-36). 호스트가 Unhealthy를 알리면 자동 교체되고(KAN-381), user_data(compose,
 # 스크립트)나 AMI(var.ami_id)가 바뀌면 새 템플릿 버전으로 instance refresh가 돈다. 교체는 새 인스턴스를 먼저
-# 띄우고 옛 인스턴스를 나중에 종료하는 순서라 1대일 때도 분석이 끊기지 않는다 (KAN-246, 아래 instance_refresh).
+# 띄우고 옛 인스턴스를 나중에 종료하는 순서라 1대일 때도 분석이 끊기지 않는다 (KAN-246, 아래 instance_refresh와 시작 수명 주기 훅).
 resource "aws_launch_template" "ai" {
   # 오브젝트가 먼저 올라가 있어야 첫 부팅의 fetch가 성공한다. 버킷 자체는 IAM 정책을 통해 이미 엮여 있지만
   # 오브젝트는 참조가 없어 순서가 보장되지 않는다 (KAN-129의 SSM 파라미터 선행과 같은 성격).
@@ -383,8 +380,8 @@ resource "aws_launch_template" "ai" {
     name = aws_iam_instance_profile.this.name
   }
 
-  # 퍼블릭 서브넷의 map_public_ip_on_launch가 퍼블릭 IP를 준다 (ECR pull, SSM). 외부 미노출은 서브넷이
-  # 아니라 ai-sg(ai-alb-sg만 8000)로 성립한다.
+  # 퍼블릭 서브넷의 map_public_ip_on_launch가 퍼블릭 IP를 준다 (ECR pull, SSM, Route 53, Auto Scaling API). 외부 미노출은
+  # 서브넷이 아니라 ai-sg(backend-sg만 8000, KAN-381)로 성립한다.
   vpc_security_group_ids = [var.security_group_id]
 
   user_data = base64encode(local.user_data)
@@ -447,19 +444,26 @@ resource "aws_launch_template" "ai" {
 }
 
 resource "aws_autoscaling_group" "ai" {
-  name                = local.name
-  min_size            = var.min_size
-  max_size            = var.max_size
-  desired_capacity    = var.min_size
+  name = local.name
+
+  # 1대 고정이다 (KAN-381, 2026-12-08 결정). 오토스케일링 정책이 없어 희망 대수를 움직이는 것이 없고, ASG는 죽은 인스턴스를
+  # 다시 띄우는 용도다. 2대가 함께 InService가 되면 레코드를 서로 덮어써 마지막에 준비된 1대만 호출을 받는다 - 대수를
+  # 늘리려면 앞단에 다시 로드 밸런서를 둬야 한다. instance refresh 동안 잠시 2대가 되는 것은 아래 instance_refresh가 연다.
+  # 대가는 저녁 피크에 AI가 늘어나지 않는 것이다 (2026-11-17 밤 결과 대기 P95 135초, KAN-363).
+  min_size            = 1
+  max_size            = 1
+  desired_capacity    = 1
   vpc_zone_identifier = var.subnet_ids
 
-  # 대상 등록은 ASG가 한다 (KAN-201) - 인스턴스가 뜨면 대상 그룹에 넣고, 빠질 때는 등록 해제 지연 뒤 종료한다.
-  target_group_arns = [aws_lb_target_group.ai.arn]
+  # 대상 그룹을 붙이지 않는다 (KAN-381). 인자를 지우기만 하면 프로바이더가 이미 붙은 대상 그룹을 그대로 두므로 빈 목록을
+  # 적는다 (aws provider 문서: "To remove all target group attachments an empty list should be specified").
+  target_group_arns = []
 
-  # 대상 그룹 상태 검사(/internal/v0/health 200)를 본다 (KAN-201). EC2 상태 검사만 보던 KAN-36과 달리 컨테이너가
-  # 준비 상태를 잃은 인스턴스도 교체된다. 유예는 첫 부팅(docker 설치 + 이미지 약 6GB pull + 모델 적재)을 덮는
-  # 값이다 - 짧으면 아직 워밍업 중인 새 인스턴스를 unhealthy로 보고 종료해 교체가 무한히 돈다 (variables.tf).
-  health_check_type         = "ELB"
+  # EC2 상태 검사만 본다 (KAN-381). EC2는 살아 있는데 AI가 응답하지 않는 인스턴스는 호스트의 health 타이머가 SetInstanceHealth로
+  # Unhealthy를 알려 교체된다 (ai-health-metric.sh, ai-unhealthy 경보와 같은 3회). 시작 수명 주기 훅이 있으면 유예는 InService부터
+  # 센다 (AWS 문서) - 새 인스턴스는 준비된 뒤에야 InService가 되므로, 첫 부팅 전체(docker 설치 + 이미지 pull + 모델 적재)를 덮던
+  # 예전 값 900초가 필요 없다 (variables.tf).
+  health_check_type         = "EC2"
   health_check_grace_period = var.health_check_grace_period
 
   # 첫 apply에서 인스턴스 프로파일이 IAM에 전파되기 전에 ASG가 시작을 시도하면 "Authentication Failure"로
@@ -475,11 +479,16 @@ resource "aws_autoscaling_group" "ai" {
     version = aws_launch_template.ai.latest_version
   }
 
-  # 템플릿이 바뀌면 인스턴스를 갈아 끼운다. 먼저 띄우고 나중에 종료한다 (KAN-246) - 최소 100%라 지금 대수가
-  # 줄지 않고, 최대 200%라 그 위로 새 인스턴스를 얹을 수 있다. 1대일 때 새 인스턴스 1대가 대상 그룹 healthy가
-  # 되고 워밍업이 지난 뒤에야 옛 인스턴스가 빠지므로(진행 중 추론은 deregistration_delay 동안 마무리) 교체 중에도
-  # 분석이 이어진다. 예전 값 50%는 1대일 때 내림으로 0대 유지라 교체 동안 분석이 끊겼다 (KAN-36, KAN-201).
-  # 교체하는 몇 분 동안 인스턴스가 평소의 두 배가 된다. 워밍업은 대상 그룹 healthy(모델 적재 완료) 뒤의 여유다.
+  # 템플릿이 바뀌면 인스턴스를 갈아 끼운다. 먼저 띄우고 나중에 종료한다 (KAN-246) - 최소 100%라 지금 대수가 줄지 않고,
+  # 최대 200%라 그 위로 새 인스턴스를 얹을 수 있다. 예전 값 50%는 1대일 때 내림으로 0대 유지라 교체 동안 분석이 끊겼다.
+  #
+  # 새 인스턴스는 시작 수명 주기 훅을 완료해야 InService가 되고(그때 레코드는 이미 새 IP다, 아래 훅), refresh는 그 뒤 워밍업
+  # 120초를 더 기다렸다가 옛 인스턴스를 종료한다 (AWS 문서: refresh는 훅 완료를 기다리고 워밍업은 InService부터 센다). 워밍업은
+  # backend의 DNS 캐시(JDK 기본 30초)가 새 IP를 읽고, 옛 인스턴스에서 진행 중인 추론(상한 75초)이 끝날 시간이다. 그래도 남은
+  # 요청은 compose의 stop_grace_period(90초)가 마저 끝낸다 - ALB 시절 deregistration_delay의 자리다.
+  #
+  # max_size가 1이어도 최대 200%면 교체 동안 2대가 될 수 있다 (AWS Compute 블로그 2023-11-15, instance maintenance policy 소개).
+  # 그렇지 않더라도 최소 100%라 옛 인스턴스를 먼저 끄지 않고 refresh가 실패로 끝난다 - 그때는 max_size만 2로 올린다.
   instance_refresh {
     strategy = "Rolling"
 
@@ -496,145 +505,27 @@ resource "aws_autoscaling_group" "ai" {
     value               = local.name
     propagate_at_launch = true
   }
-
-  lifecycle {
-    # desired는 스케일링 정책이 움직인다 (KAN-201) - Terraform이 min으로 되돌리면 안 된다.
-    ignore_changes = [desired_capacity]
-
-    # 변수 validation은 다른 변수를 못 보므로 여기서 잡는다 - AWS API 오류로 apply 중에 실패하는 것보다 plan이 낫다.
-    precondition {
-      condition     = var.max_size >= var.min_size
-      error_message = "ai 호스트 max_size(${var.max_size})는 min_size(${var.min_size}) 이상이어야 합니다 (KAN-201)."
-    }
-  }
 }
 
-# ---- 오토스케일링 정책 (KAN-201) ----
+# ---- 시작 수명 주기 훅 (KAN-381) ----
 
-# 기준은 backend가 CloudWatch에 올리는 전 인스턴스의 PROCESSING 작업 수(accentury.analysis.processing, KAN-167)다.
-# 큐가 없는 구조라 그 값이 곧 AI에 걸린 압력이고, 폴링 혼잡 판정(congestion-threshold, KAN-172)과 같은 지표다.
-# CPU는 쓰지 않는다 - 추론 1건이 약 6초라 CPU가 오르는 시점에는 이미 대기열이 있다. 새 인스턴스는 부팅에 수 분이
-# 걸리므로(docker 설치 + 이미지 pull + 모델 적재) 확대는 그 시간을 워밍업으로 잡아 그동안 또 늘리지 않는다.
-# backend 태스크가 여럿이면 지표는 태스크마다 같은 값이라 Maximum으로 읽는다 (monitoring 모듈 analysis-backlog-high와
-# 같다). 지표 이름의 .value 접미사는 Micrometer CloudWatch 레지스트리가 게이지에 붙이는 것이다.
-resource "aws_autoscaling_policy" "scale_out" {
-  name                      = "${local.name}-scale-out"
-  autoscaling_group_name    = aws_autoscaling_group.ai.name
-  policy_type               = "StepScaling"
-  adjustment_type           = "ChangeInCapacity"
-  metric_aggregation_type   = "Maximum"
-  estimated_instance_warmup = var.scale_out_warmup
-
-  step_adjustment {
-    metric_interval_lower_bound = 0
-    scaling_adjustment          = 1
-  }
-}
-
-resource "aws_autoscaling_policy" "scale_in" {
-  name                    = "${local.name}-scale-in"
-  autoscaling_group_name  = aws_autoscaling_group.ai.name
-  policy_type             = "StepScaling"
-  adjustment_type         = "ChangeInCapacity"
-  metric_aggregation_type = "Maximum"
-
-  step_adjustment {
-    metric_interval_upper_bound = 0
-    scaling_adjustment          = -1
-  }
-}
-
-# 혼잡 임계치 이상이 1분이면 +1 (KAN-272, 2026-10-06 - 그 전에는 2분 연속). 2분을 요구한 것은 한 사람이 문항을
-# 연달아 제출한 순간에 늘리지 않기 위해서였는데, 한 사람의 음성은 3건이라 임계치 10에 닿지 않는다.
-# 10건이면 3~4명이 겹친 것이고 AI 1대 기준 대기열이 1분 안쪽이다 (KAN-326). 2026-10-06 prod에서는 부하 시작(14:52)부터
-# 2번째 인스턴스 기동(14:56)까지 4분이 걸렸고 그 사이 진행 중이 19건까지 쌓였다 - 판정에서 1분을 줄인다.
-# treat_missing_data = notBreaching: backend가 죽어 지표가 끊긴 것은 no-healthy-target(monitoring)이 잡는다.
-resource "aws_cloudwatch_metric_alarm" "scale_out" {
-  alarm_name        = "${local.name}-scale-out"
-  alarm_description = "accentury ${var.env}: 진행 중 분석이 ${var.scale_out_threshold}건 이상이라 AI 호스트를 1대 늘립니다. (KAN-201, KAN-272)"
-
-  namespace   = var.scaling_metric_namespace
-  metric_name = "accentury.analysis.processing.value"
-  dimensions  = { env = var.env }
-
-  statistic           = "Maximum"
-  period              = 60
-  evaluation_periods  = 1
-  comparison_operator = "GreaterThanOrEqualToThreshold"
-  threshold           = var.scale_out_threshold
-  treat_missing_data  = "notBreaching"
-
-  alarm_actions = [aws_autoscaling_policy.scale_out.arn]
-
-  tags = { Name = "${local.name}-scale-out" }
-}
-
-# 거의 빈 상태가 15분 연속이면 -1 (min까지). 늘린 인스턴스는 늘어난 동안만 과금되므로 확대보다 훨씬 느리게 접는다 -
-# 다음 응시 물결에 또 수 분을 기다리게 하지 않기 위해서다. 경보가 ALARM에 머무는 동안 정책이 평가 주기마다 다시
-# 불려(step scaling에는 cooldown이 없다) 한 대가 빠지고 나면 약 3분 뒤 또 한 대가 빠진다 - 3대에서 1대까지는
-# 15분 + 약 3분 x 2다 (2026-09-11 staging 실측: 3에서 2가 16분, 2에서 1이 19분).
-resource "aws_cloudwatch_metric_alarm" "scale_in" {
-  alarm_name        = "${local.name}-scale-in"
-  alarm_description = "accentury ${var.env}: 진행 중 분석이 ${var.scale_in_threshold}건 이하로 15분 연속이라 AI 호스트를 1대 줄입니다. (KAN-201)"
-
-  namespace   = var.scaling_metric_namespace
-  metric_name = "accentury.analysis.processing.value"
-  dimensions  = { env = var.env }
-
-  statistic           = "Maximum"
-  period              = 60
-  evaluation_periods  = 15
-  comparison_operator = "LessThanOrEqualToThreshold"
-  threshold           = var.scale_in_threshold
-  treat_missing_data  = "notBreaching"
-
-  alarm_actions = [aws_autoscaling_policy.scale_in.arn]
-
-  tags = { Name = "${local.name}-scale-in" }
-}
-
-# ---- 피크 예약 (KAN-363) ----
-
-# 확대는 진행 중 분석이 쌓인 뒤에야 시작되고 새 인스턴스가 일하기까지 약 4분이 걸린다. 2026-11-17 22:10~22:22 KST
-# prod에서는 그사이 결과 대기 P95가 135초까지 올랐다. 몰리는 시간대를 미리 min_size 대수로 맞이한다.
-# 시작 예약은 희망 대수도 함께 올린다 - 최소만 올렸을 때 희망 대수가 따라 오르는지 AWS 문서에 명시가 없다. 그 시각에
-# 이미 더 많이 떠 있으면 희망 대수로 줄어들지만, 저녁 시작 시각에는 1대로 충분했다(2026-11-17 18:45~20:45 진행 중 최대 4).
-# 끝 예약은 최소 대수만 되돌린다(-1은 바꾸지 않음) - 늘어난 인스턴스는 축소 경보가 15분 한산한 뒤 줄인다.
-# 피크 동안 plan을 돌리면 ASG min_size를 되돌리는 변경이 보인다(예약이 바꾼 값). 그 시간대에는 이 모듈을 apply하지 않는다.
-# 배포 파이프라인(deploy.yml)은 reload 동안 HealthCheck, ReplaceUnhealthy, AlarmNotification만 멈추고 예약은 멈추지
-# 않는다 - 시작 예약 시각에 배포가 겹치면 reload 대상 목록 밖에서 인스턴스가 늘거나(3대였으면) 줄어 배포가 롤백될 수
-# 있다. 한시 적용이라 파이프라인은 고치지 않고, 시작 예약 시각 앞뒤 10분에는 Image Deploy를 하지 않는다 (Codex P2).
-resource "aws_autoscaling_schedule" "peak_start" {
-  count = var.peak_schedule == null ? 0 : 1
-
-  scheduled_action_name  = "${local.name}-peak-start"
+# 새 인스턴스는 여기서 Pending:Wait로 멈춰 있다가, health 타이머가 health 200을 보고 레코드를 자기 IP로 바꾼 뒤 CONTINUE로
+# 완료해야 InService가 된다 (ai-health-metric.sh). ALB 시절에는 대상 그룹 상태 검사가 "준비됨"을 판정했다. EC2 상태 검사만
+# 있으면 모델을 올리는 중인 인스턴스도 준비된 것으로 보여, instance refresh가 새 AI가 일하기 전에 옛 인스턴스를 종료한다.
+#
+# 제한 시간 안에 완료하지 못하면 ABANDON - 그 새 인스턴스만 버리고 다시 띄운다. refresh 중이면 옛 인스턴스가 그대로 호출을 받고,
+# 1시간 안에 성공하지 못하면 refresh가 실패로 끝난다 (AWS 문서). 레코드는 완료 전에 바뀌므로, UPSERT가 성공했는데 완료 호출만
+# 실패한 드문 경우에는 버려지는 인스턴스로 이름이 넘어가 있다 - 타이머가 매 회차 완료를 다시 시도해 그 창을 줄인다.
+#
+# ASG 안의 initial_lifecycle_hook이 아니라 별도 리소스인 이유: 그 블록은 ASG를 새로 만들 때만 적용된다 (aws provider 문서). 그래서
+# ASG를 처음 만드는 apply(철거 뒤 재구축)에서는 첫 인스턴스가 훅 없이 InService가 되고, 타이머의 완료 호출은 "진행 중인 수명 주기
+# 작업 없음"으로 실패한다 - 타이머는 그 실패를 무시하고 레코드만 쓴다.
+resource "aws_autoscaling_lifecycle_hook" "launch_ready" {
+  name                   = local.launch_hook_name
   autoscaling_group_name = aws_autoscaling_group.ai.name
-  recurrence             = var.peak_schedule.start
-  time_zone              = var.peak_schedule.time_zone
-  end_time               = var.peak_schedule.end_time
-  min_size               = var.peak_schedule.min_size
-  desired_capacity       = var.peak_schedule.min_size
-  max_size               = -1
-
-  lifecycle {
-    precondition {
-      condition     = var.peak_schedule.min_size <= var.max_size
-      error_message = "peak_schedule.min_size(${var.peak_schedule.min_size})는 max_size(${var.max_size}) 이하여야 합니다 (KAN-363)."
-    }
-  }
-}
-
-resource "aws_autoscaling_schedule" "peak_end" {
-  count = var.peak_schedule == null ? 0 : 1
-
-  scheduled_action_name  = "${local.name}-peak-end"
-  autoscaling_group_name = aws_autoscaling_group.ai.name
-  recurrence             = var.peak_schedule.end
-  time_zone              = var.peak_schedule.time_zone
-  end_time               = var.peak_schedule.end_time
-  min_size               = var.min_size
-  desired_capacity       = -1
-  max_size               = -1
+  lifecycle_transition   = "autoscaling:EC2_INSTANCE_LAUNCHING"
+  heartbeat_timeout      = var.launch_ready_timeout
+  default_result         = "ABANDON"
 }
 
 # KAN-36 A단계에서는 이 리소스들이 role 변수로 갈리는 compute 모듈의 count 리소스였다. 살아 있는 state에서 주소만 옮긴다.

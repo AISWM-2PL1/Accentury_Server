@@ -48,12 +48,6 @@ variable "ai_instance_type" {
   description = "AI 추론 호스트 인스턴스 타입 (KAN-36). c7i.large다 (KAN-370) - 파인튜닝 Whisper small 이미지의 RSS 최대 2.62GiB(KAN-364)가 4GiB에 들어간다. 지속 추론이라 t 계열은 쓰지 않는다. prod의 AMI 사전 적재 빌드 인스턴스(modules/ai-ami)도 이 값을 쓴다."
 }
 
-variable "ai_max_size" {
-  type        = number
-  description = "AI 호스트 ASG 최대 대수 (KAN-201). 두 환경 tfvars 3. 평시 1대이고 진행 중 분석이 6건 이상으로 밀리면 1대씩 늘린다 (ai-host 모듈 스케일링 정책). 비용 상한이지 쿼터 한계가 아니다 - 계정 vCPU 쿼터로는 64대까지 된다."
-  default     = 1
-}
-
 variable "training_bucket_enabled" {
   type        = bool
   description = "이 환경에서 음성 저장을 켤지 (KAN-201, KAN-269). true면 SSM ACCENTURY_TRAINING_BUCKET(음성 전용 버킷 accentury-voice-<계정 ID>)과 ACCENTURY_TRAINING_KEYPREFIX(환경 이름)가 생기고 태스크 역할이 그 버킷의 자기 환경 접두사 아래로 PutObject를 얻는다. 버킷 자체는 bootstrap 스택이 만들며 이 스위치와 무관하게 남는다. 저장 대상은 음성 저장에 동의한 세션뿐이다. 두 환경 모두 true다 (2026-10-04 결정). 값을 바꾸면 태스크 정의 secrets가 바뀌어 backend 태스크가 새로 뜬다."

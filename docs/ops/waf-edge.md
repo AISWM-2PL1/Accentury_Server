@@ -207,7 +207,7 @@ terraform apply \
   -target=module.network.aws_vpc_security_group_egress_rule.backend_https_ipv4 \
   -target=module.network.aws_vpc_security_group_egress_rule.backend_https_ipv6 \
   -target=module.network.aws_vpc_security_group_egress_rule.backend_to_rds \
-  -target=module.network.aws_vpc_security_group_egress_rule.backend_to_ai_alb
+  -target=module.network.aws_vpc_security_group_egress_rule.backend_to_ai
 terraform apply    # 넓은 규칙 삭제와 나머지
 ```
 
