@@ -30,11 +30,11 @@
 
 | 범위 | 개수 |
 | --- | --- |
-| monitoring 모듈이 만드는 경보 | 16개 |
-| 모듈 출력 `alarm_names` | 15개 (`translation-quota-exhausted`가 빠져 있다) |
-| `describe-alarms --alarm-name-prefix accentury-{env}-` | 18개 (모듈 16개 + ai-host의 `ai-scale-out`, `ai-scale-in`) |
+| monitoring 모듈이 만드는 경보 | 15개 |
+| 모듈 출력 `alarm_names` | 14개 (`translation-quota-exhausted`가 빠져 있다) |
+| `describe-alarms --alarm-name-prefix accentury-{env}-` | 15개 (prod는 slack-alerts의 `guardduty-delivery-failed`를 더해 16개) |
 
-backend 목표 추적 경보 2개는 이름이 `TargetTracking-`로 시작해 prefix 조회에 잡히지 않는다 (envs 출력 `backend_autoscaling_alarm_names`, 모듈 안에서는 fargate 출력 `autoscaling_alarm_names`).
+KAN-381에서 AI 내부 ALB 경보(`ai-alb-no-healthy-host`), AI ASG 확대와 축소 경보 2개, backend 목표 추적 경보 2개(`TargetTracking-`)가 ALB와 오토스케일링과 함께 없어졌다.
 
 ### 관측성 경보 6종
 
@@ -225,7 +225,8 @@ aws logs describe-log-streams --region "$REGION" --log-group-name "$(terraform o
 스모크 한 바퀴(KAN-138) 뒤에도 2번에 `accentury.result.wait.percentile.value`가 없으면 백분위 게이지 등록이 빠진 것이다.
 CloudWatch 레지스트리는 Timer의 백분위를 스스로 내보내지 않으므로, 그 게이지가 없으면 `result-wait-high`만 결측으로 남고
 나머지는 멀쩡해 보인다 (`ServiceMetrics.registerPercentiles`). 허용 목록 밖의 이름(`accentury.http.requests` 등)이 보이면
-필터가 빠진 이미지다.
+필터가 빠진 이미지다. `accentury.result.wait`의 `.avg`, `.count`, `.max`, `.sum`은 KAN-381부터 나오지 않는 것이 정상이다 -
+Timer를 내보내지 않는 전용 레지스트리로 옮기고 백분위 게이지만 내보낸다 (`ResultWaitMetrics`, 월 약 1.2달러 절감).
 
 그 P95는 **태스크마다 계산된 값을 `Maximum`으로 접은 것**이라 "가장 나쁜 태스크의 P95"다. NFR-PF-01 판단에 안전한 쪽을 택한 것이고,
 표본이 작은 새 태스크에서 튈 수 있다는 읽는 법까지 wiki에 있다.

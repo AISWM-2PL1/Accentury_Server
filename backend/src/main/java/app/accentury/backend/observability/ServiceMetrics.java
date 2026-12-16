@@ -3,8 +3,10 @@ package app.accentury.backend.observability;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import io.micrometer.core.instrument.distribution.HistogramGauges;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import java.time.Duration;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 내보내는 서비스 지표의 이름 한 곳 (KAN-38).
@@ -190,5 +192,25 @@ public final class ServiceMetrics {
      */
     public static void registerPercentiles(Timer timer, MeterRegistry registry) {
         HistogramGauges.registerWithCommonFormat(timer, registry);
+    }
+
+    /**
+     * 내보내지 않는 Timer를 두는 전용 레지스트리 (KAN-381). 백분위 게이지만 CloudWatch로 내보내고 Timer 자신의 통계
+     * (sum, count, avg, max)는 내보내지 않으려 할 때, Timer는 여기 두고 {@link #registerPercentiles}로 게이지만 주
+     * 레지스트리에 건다. 주 레지스트리의 허용 목록으로 Timer를 막는 길은 없다 - 배포에서는 CloudWatch 레지스트리가 유일한
+     * 레지스트리라 막힌 Timer는 noop이 되고, noop Timer에는 백분위 게이지가 생기지 않는다.
+     * <p>
+     * 기준 시간 단위를 밀리초로 둔다. 백분위 게이지의 값과 단위는 Timer가 속한 레지스트리의 기준 단위를 따르는데
+     * ({@link HistogramGauges#registerWithCommonFormat}), CloudWatch 레지스트리는 밀리초이고 {@link SimpleMeterRegistry}의
+     * 기본은 초다. 그대로 두면 경보가 읽는 값이 1000분의 1로 줄고 단위도 Seconds로 바뀐다. 백분위 창은 Timer가 직접
+     * 정하므로({@link #latencyTimer}의 {@link #PERCENTILE_WINDOW}) 레지스트리가 바뀌어도 같다.
+     */
+    public static MeterRegistry unexportedTimerRegistry() {
+        return new SimpleMeterRegistry() {
+            @Override
+            protected TimeUnit getBaseTimeUnit() {
+                return TimeUnit.MILLISECONDS;
+            }
+        };
     }
 }

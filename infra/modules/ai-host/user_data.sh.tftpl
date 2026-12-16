@@ -1,5 +1,5 @@
 #!/bin/bash
-# ai 호스트 첫 부팅 부트스트랩 (KAN-124, 전용 호스트 KAN-36, ALB 뒤 KAN-201). docker와 compose를 깔고 compose 파일과 기동
+# ai 호스트 첫 부팅 부트스트랩 (KAN-124, 전용 호스트 KAN-36, 1대 고정 KAN-381). docker와 compose를 깔고 compose 파일과 기동
 # 스크립트를 /opt/accentury에 놓고 systemd 유닛을 등록한다. IMAGE_TAG는 파이프라인(KAN-128) 몫이라 그 전까지
 # 유닛은 실패한 채 기다린다. iptables egress 가드와 health 지표 타이머도 여기서 놓는다.
 # cloud-init은 인스턴스당 한 번만 돈다 - 여기 든 파일이 바뀌면 시작 템플릿 새 버전으로 인스턴스가 교체된다 (main.tf).
@@ -24,7 +24,8 @@ if [ ! -x "$compose_plugin" ] || [ "v$(docker compose version --short)" != "${co
   chmod +x "$compose_plugin"
 fi
 
-# ---- 환경별 값 (비밀 아님). accentury-up.sh와 ai 스크립트가 source 한다. ----
+# ---- 환경별 값 (비밀 아님). accentury-up.sh와 ai 스크립트가 source 한다. 끝의 네 값은 health 타이머가 레코드를 쓰고
+# 자기 ASG에 알릴 때 쓴다 (KAN-381). ----
 mkdir -p /etc/accentury
 cat > /etc/accentury/env.conf <<'CONF'
 ACCENTURY_ENV=${env}
@@ -34,6 +35,10 @@ AWS_REGION=${region}
 METRIC_NAMESPACE=${metric_namespace}
 AI_LOG_GROUP=${ai_log_group}
 VPC_CIDR=${vpc_cidr}
+ASG_NAME=${asg_name}
+LAUNCH_HOOK_NAME=${launch_hook_name}
+PRIVATE_ZONE_ID=${private_zone_id}
+AI_DNS_NAME=${ai_dns_name}
 CONF
 
 # ---- 운영 compose 파일과 스크립트 - S3에서 받는다 (KAN-38) ----

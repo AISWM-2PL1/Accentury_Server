@@ -10,7 +10,8 @@
 두 종류의 부하를 같이 건다.
 
 * **정의 조회 GET** (``--get-rps``): CloudFront 경유 ``GET /v0/tests/{testVersion}``을 초당 N건.
-  오토스케일링 목표 추적(``ALBRequestCountPerTarget``, KAN-168)을 밀어 올리는 가벼운 요청이다.
+  KAN-168 시절 오토스케일링 목표 추적(``ALBRequestCountPerTarget``)을 밀어 올리던 가벼운 요청이다 (KAN-381부터
+  backend는 태스크 1개 고정이다).
 * **응시자** (``--examinees``): 세션 생성, 음성 5문항 업로드(202를 받으면 추론을 기다리지 않고 다음
   문항으로 - 앱의 "다음" 버튼과 같다), 일괄 상태 폴링, 실패 문항 재업로드(재녹음), 완료 확정까지를
   응시자 수만큼의 스레드가 쉬지 않고 반복한다. 태스크를 강제 종료하는 순간에 PROCESSING인

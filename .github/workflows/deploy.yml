@@ -12,7 +12,8 @@
 # 반영은 두 갈래다 (KAN-165). 먼저 SSM /accentury/{env}/IMAGE_TAG를 새 SHA로 바꾼다 - ai 호스트가 읽고,
 # Terraform이 backend 태스크 정의의 image로 읽는 정본이다 (infra/modules/fargate).
 #   ai 호스트 (EC2)    SSM Run Command로 `systemctl reload accentury`를 부른 뒤 컨테이너의 docker healthcheck가
-#                      healthy가 될 때까지 기다린다 (infra/modules/ai-host/accentury-up.sh와 짝).
+#                      healthy가 될 때까지 기다리고, 같은 Run Command 안에서 호스트의 /internal/v0/health가 200인지
+#                      본다 (infra/modules/ai-host/accentury-up.sh와 짝). AI는 1대이고 앞에 로드 밸런서가 없다 (KAN-381).
 #   backend (Fargate)  서비스가 도는 태스크 정의 리비전을 복제해 image 태그만 바꾼 새 리비전을 등록하고
 #                      `ecs update-service`로 롤링 배포한다. 완료 판정은 ECS 배포의 rolloutState(COMPLETED)다 -
 #                      ECS가 새 태스크의 컨테이너 healthcheck와 ALB 대상 health를 보고 판정한다. 회로 차단기
@@ -110,6 +111,17 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
+
+      # backend 이미지는 linux/amd64와 linux/arm64를 함께 담는다 (KAN-381, Fargate ARM64 태스크). 러너는 x86이라 arm64 실행
+      # 스테이지(사용자 추가, 인증서 받기)를 QEMU로 돌리고, 여러 아키텍처를 한 인덱스로 내보내는 일은 buildx의
+      # docker-container 빌더가 한다 (scripts/push-images.sh). Gradle 빌드 스테이지는 러너 아키텍처로 한 번만 돈다.
+      - name: QEMU 준비 (arm64 실행 스테이지)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - name: buildx 빌더 준비
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # 태그는 commit SHA 7자리다 (scripts/push-images.sh가 정본, 앞자리가 겹치면 git이 더 길게 낸다). 재실행으로 같은 SHA를 다시
       # 만나면 IMMUTABLE 리포지토리가 push를 거부하므로, 두 이미지가 이미 있으면 빌드를 건너뛴다. 그때도 tag를 내보내
@@ -433,6 +445,25 @@ jobs:
             if [ "$st" != healthy ]; then echo "$svc healthy 대기 시간 초과 (마지막 상태 $st)"; docker logs --tail 60 "$cid"; journalctl -u accentury -n 20 --no-pager; exit 1; fi
             echo "$svc healthy"
           done
+          # backend가 실제로 부르는 포트의 준비 상태 게이트를 한 번 더 본다 (KAN-381). 내부 ALB가 있던 동안에는 파이프라인이
+          # 대상 그룹 healthy를 기다렸다 - 그 상태 검사가 보던 것이 이 응답(200 UP, 워밍업 중에는 503 STARTING)이다.
+          # docker healthcheck는 컨테이너 안에서 같은 주소를 보므로, 여기서는 호스트의 8000 발행까지 함께 확인된다.
+          code=000
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8000/internal/v0/health)
+            code=${code:-000}
+            if [ "$code" = 200 ]; then break; fi
+            sleep 5
+          done
+          if [ "$code" != 200 ]; then echo "호스트 health가 200이 아닙니다 (마지막 $code)"; journalctl -u accentury -n 20 --no-pager; exit 1; fi
+          echo "호스트 health 200"
+          # 이 호스트가 reload 중에 ASG에 Unhealthy를 알렸으면(실패한 배포와 롤백이 겹친 경우), 파이프라인이 ASG 프로세스를
+          # 재개하기 전에 Healthy로 되돌린다 (KAN-381). 호스트의 health 타이머(ai-health-metric.sh)를 지금 한 번 돌린다 - 1분
+          # 주기를 기다리면 재개가 먼저라 방금 반영한 인스턴스가 교체된다. 타이머가 마침 돌던 중이면 그 회차와 합쳐지므로
+          # 표시 파일이 남아 있으면 한 번 더 돌린다. 옛 부팅 자산의 호스트에는 표시 파일이 없어 그냥 지나간다.
+          systemctl start accentury-ai-health.service || true
+          if [ -e /run/accentury/reported-unhealthy ]; then sleep 5; systemctl start accentury-ai-health.service || true; fi
+          if [ -e /run/accentury/reported-unhealthy ]; then echo "경고: ASG에 알린 Unhealthy를 되돌리지 못했습니다 - 재개 뒤 이 인스턴스가 교체될 수 있습니다"; fi
           echo "IMAGE_TAG=$current"
           REMOTE
           # 반영 함수: 태그를 SSM에 쓰고 ai 호스트와 backend 서비스에 차례로 반영한다. 종료 코드 0 성공, 1 실패
@@ -476,11 +507,14 @@ jobs:
             return 1
           }
 
-          # ---- ai 호스트: 인스턴스별 순차 Run Command reload + 대상 그룹 healthy 대기 (KAN-36, KAN-201) ----
-          # ASG의 InService 인스턴스를 한 대씩 돈다. 여러 대에 한꺼번에 보내면(옛 tag:Name 대상) 전부 같은 순간
-          # 컨테이너를 다시 만들어 대상 그룹에서 한꺼번에 빠지고 그동안 분석이 멈춘다. 한 대를 끝낸 뒤에는 docker
-          # healthy(원격 스크립트)만이 아니라 ALB 대상 그룹의 healthy(15초 x 2회)까지 기다리고 다음으로 넘어간다 -
-          # 그래야 2대일 때도 healthy 대상이 0으로 떨어지는 구간이 없다. 1대일 때는 KAN-36과 같이 reload 동안 끊긴다.
+          # ---- ai 호스트: 인스턴스별 순차 Run Command reload + 호스트 health 200 확인 (KAN-36, KAN-201, KAN-381) ----
+          # ASG의 InService 인스턴스를 한 대씩 돈다. AI는 1대 고정이라(KAN-381) 보통 한 대이고, instance refresh가 겹쳐
+          # 잠시 두 대인 순간에도 같은 방식으로 차례로 돈다. 한 대를 끝낸 뒤에는 그 호스트의 health 200(원격 스크립트 끝)을
+          # 확인하고 다음으로 넘어간다. 1대라 reload 동안(이미지 pull 뒤 컨테이너 재생성과 모델 적재) 분석이 끊긴다 -
+          # KAN-36과 같고, 내부 ALB가 있던 동안(KAN-201)에도 1대일 때는 같았다.
+          # ASG에 대상 그룹이 붙어 있으면(내부 ALB를 걷어 내는 전환 중, KAN-381) 그 대상 그룹이 이 인스턴스를 healthy로 볼
+          # 때까지도 기다린다. 그 ASG는 ELB 상태 검사를 보므로, 대상 그룹이 아직 unhealthy로 보는 수십 초(15초 x 2회) 사이에
+          # 프로세스를 재개하면 방금 반영한 인스턴스가 교체된다. 대상 그룹이 없으면(지금 구성) 이 대기는 건너뛴다.
           # 종료 코드: 0 성공, 1 실패(원격 결과 확인됨, 롤백 가능), 2 알 수 없음(조회 API 연속 실패).
           ai_instances() {
             aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$1" \
@@ -498,7 +532,13 @@ jobs:
             done
             echo "130초가 지나도 $id 가 SSM에 등록되지 않았습니다 (에이전트 미등록 또는 ASG 교체 중?)"; return 1
           }
-          # reload한 대상이 ALB 대상 그룹에서 healthy가 될 때까지 (상태 검사 15초 x 2회 + 여유, 최대 10분).
+          # ASG에 붙은 대상 그룹 ARN 목록. 지금 구성(KAN-381 뒤)에서는 비어 있다.
+          attached_target_groups() {
+            aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$1" \
+              --query 'AutoScalingGroups[0].TargetGroupARNs[]' --output text
+          }
+          # reload한 대상이 대상 그룹에서 healthy가 될 때까지 (상태 검사 15초 x 2회 + 여유, 최대 10분). 대상 그룹이 붙은
+          # ASG에서만 부른다 (위 설명).
           wait_target_healthy() {
             local tg_arn="$1" id="$2" i st
             for i in $(seq 1 60); do
@@ -549,11 +589,13 @@ jobs:
             echo "--- 상태 ($id): $status ---"
             [ "$status" = Success ]
           }
-          # reload 동안 ASG의 상태 검사 교체와 스케일링을 멈춘다 (Codex astra 리뷰 P1). ASG가 대상 그룹 상태 검사를 보므로
-          # (health_check_type ELB, KAN-201) reload로 컨테이너가 내려가 상태 검사 3회(45초)를 놓치면 - 실모델 pull과
-          # 워밍업은 수 분이다 - 유예 기간이 끝난 인스턴스는 unhealthy로 찍혀 교체된다. 그러면 파이프라인이 보던
-          # 인스턴스 ID가 사라져 정상 배포가 실패와 롤백으로 끝난다. HealthCheck와 ReplaceUnhealthy를 멈추면 unhealthy
-          # 판정 자체가 없고, AlarmNotification을 멈추면 배포 중 스케일 인이 reload 중인 인스턴스를 고르는 일이 없다.
+          # reload 동안 ASG의 상태 검사 교체를 멈춘다 (Codex astra 리뷰 P1). reload로 컨테이너가 내려가 있는 수 분(실모델 pull과
+          # 워밍업) 사이 인스턴스가 unhealthy로 찍혀 교체되면, 파이프라인이 보던 인스턴스 ID가 사라져 정상 배포가 실패와
+          # 롤백으로 끝난다. KAN-381부터 그 판정은 대상 그룹 상태 검사가 아니라 호스트의 health 타이머가 보내는 Unhealthy다 -
+          # 타이머는 docker health가 starting(모델 적재 중)인 동안 세지 않고, 그래도 찍혔으면 회복 뒤 Healthy로 되돌리므로
+          # (ai-health-metric.sh) ReplaceUnhealthy를 멈춘 이 구간은 한 겹 더 막는 장치다. HealthCheck와 ReplaceUnhealthy를 멈추면
+          # unhealthy로 교체되는 일이 없다. AlarmNotification은 스케일링 정책이 있던 시절(KAN-201)의 몫이고 지금은 걸리는 경보가
+          # 없지만, 아래 정리 스텝과 수동 절차가 같은 목록을 쓰므로 그대로 둔다.
           # 어느 경로로 끝나든 resume한다. 그래도 job 자체가 중간에 죽으면(수동 취소, timeout-minutes 초과) 이 셸이
           # 통째로 끊겨 resume이 돌지 않으므로, 정지한 ASG 이름을 마커 파일에 남기고 "ASG 프로세스 정리" 스텝
           # (always())이 되살린다 (KAN-212). 마커는 suspend가 성공한 뒤 쓰고 resume이 성공한 뒤 지운다 - 파이프라인이
@@ -586,19 +628,21 @@ jobs:
             return "$rc"
           }
           reload_instances() {
-            local host="$1" ids id tg_arn rc n=0
-            # ASG 이름과 대상 그룹 이름은 호스트 이름에서 나온다 (ai-host 모듈: accentury-{env}-ai, accentury-{env}-ai-tg).
+            local host="$1" ids id rc tgs tg n=0
+            # ASG 이름은 호스트 이름이다 (ai-host 모듈: accentury-{env}-ai). health 200 확인은 원격 스크립트 끝에서 한다.
             ids=$(retry_capture 3 ai_instances "$host") || { echo "ASG $host 인스턴스 조회 실패"; return 2; }
             if [ -z "$ids" ] || [ "$ids" = None ]; then echo "ASG $host 에 InService 인스턴스가 없습니다 (교체 중?)"; return 1; fi
-            tg_arn=$(retry_capture 3 aws elbv2 describe-target-groups --names "$host-tg" \
-              --query 'TargetGroups[0].TargetGroupArn' --output text) || { echo "대상 그룹 $host-tg 조회 실패"; return 2; }
+            tgs=$(retry_capture 3 attached_target_groups "$host") || { echo "ASG $host 대상 그룹 조회 실패"; return 2; }
+            if [ "$tgs" = None ]; then tgs=""; fi
             for id in $ids; do
               n=$((n + 1))
               echo "=== ai 호스트 reload $n: $id ==="
               wait_ssm_online "$id" || return 1
               reload_instance "$host" "$id"; rc=$?
               if [ "$rc" != 0 ]; then return "$rc"; fi
-              wait_target_healthy "$tg_arn" "$id" || return 1
+              for tg in $tgs; do
+                wait_target_healthy "$tg" "$id" || return 1
+              done
             done
             echo "ai 호스트 $n 대 reload 완료 ($host)"
           }

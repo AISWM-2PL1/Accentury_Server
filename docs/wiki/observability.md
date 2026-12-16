@@ -197,14 +197,17 @@ KAN-204가 `accentury/ai` `StageDuration`으로 7개를 더한다 (`stage` x `wa
 | 내보내는 미터 | 태그 조건 | 읽는 경보 |
 |---|---|---|
 | `accentury.ai.circuit.state` | 없음 | `ai-circuit-open` |
-| `accentury.analysis.processing` | 없음 | `ai-scale-out`, `ai-scale-in`, `analysis-backlog-high` |
+| `accentury.analysis.processing` | 없음 | `analysis-backlog-high` (AI 확대와 축소 경보는 KAN-381에서 없어졌다) |
 | `accentury.analysis.timeouts` | 없음 (stuck, lost) | `analysis-timeouts-high` |
 | `accentury.analysis.judged` | `reason=unscorable`만 | `analysis-unscorable-high` |
 | `accentury.translation.llm.calls` | `outcome=rate_limited`만 | `translation-quota-exhausted` |
-| `accentury.result.wait`와 그 백분위 | 없음 | `result-wait-high` |
+| `accentury.result.wait`의 백분위 게이지 | `phi=0.95` | `result-wait-high` |
 
-`result-wait-high`는 백분위만 읽지만 Timer도 남긴다. 백분위 게이지가 Timer의 스냅샷을 읽는데, 배포에서는 CloudWatch 레지스트리가
-유일한 레지스트리라 Timer를 막으면 noop Timer가 되어 백분위 게이지가 아예 생기지 않는다.
+`result-wait-high`는 백분위만 읽는다. 처음(KAN-371)에는 Timer도 남겼다 - 백분위 게이지가 Timer의 스냅샷을 읽는데, 배포에서는
+CloudWatch 레지스트리가 유일한 레지스트리라 Timer를 막으면 noop Timer가 되어 백분위 게이지가 아예 생기지 않았다. KAN-381에서
+Timer를 내보내지 않는 전용 레지스트리(기준 단위 ms)로 옮기고 게이지만 주 레지스트리에 걸어, 읽는 경보가 없던 `.avg`, `.count`,
+`.max`, `.sum` 4개(월 약 1.2달러)를 뺐다 (`ResultWaitMetrics`, `ServiceMetrics.unexportedTimerRegistry`). 경보가 읽는 이름, 차원,
+단위는 그대로다 (`ResultWaitMetricsTest`).
 
 허용 목록 밖의 미터도 코드에는 그대로 등록되고 값을 센다. 배포에서 CloudWatch로 나가지 않을 뿐이다. 다시 보고 싶으면 허용 목록에
 더한다. `CloudWatchMetricsConfigTest`가 Terraform 경보가 읽는 지표가 모두 허용 목록을 통과하는지 확인한다. `accentury/ai`
@@ -231,7 +234,7 @@ sum, count, avg, max만 쓴다. 그래서 `ServiceMetrics.registerPercentiles`�
 
 ### P95는 "가장 나쁜 태스크의 P95"다
 
-백분위는 **태스크마다 따로 계산된다**. 태스크가 여럿이면(KAN-168, 최대 3) 같은 `env` 차원으로
+백분위는 **태스크마다 따로 계산된다**. 태스크가 여럿이면(롤링 배포 중 2개, KAN-168 시절에는 최대 3) 같은 `env` 차원으로
 값이 여럿 올라오고, 그것을 서비스 전체의 P95로 되돌릴 방법이 없다 - CloudWatch가 백분위를
 계산하려면 관측값이 낱개로 올라와야 하는데 레지스트리는 분당 집계값 하나만 올린다.
 
@@ -264,7 +267,7 @@ sum, count, avg, max만 쓴다. 그래서 `ServiceMetrics.registerPercentiles`�
 | `accentury.analysis.judged` | Counter | `reason` (unscorable, misread, other) | AI가 판정 실패(422)로 답한 건수 (KAN-272). `unscorable`은 결과에 NaN이 섞인 채점 불가라 사용자 발화가 아니라 모델 쪽 결함의 신호다. 경보 `analysis-unscorable-high`가 본다 | `unscorable`만 |
 | `accentury.analysis.poll` | Counter | `congested` (true, false) | 혼잡 pollAfterMs 발동 비율 | 안 나감 |
 | `accentury.analysis.duration` | Timer + P95 | 없음 | 업로드 접수부터 분석 완료까지, NFR-PF-01(3초) | 안 나감 |
-| `accentury.result.wait` | Timer + P95 | 없음 | 세션의 첫 `/complete`부터 READY까지, 결과 화면 체감 대기 (KAN-284). 세션당 1건, 첫 호출 READY면 0. 경보 `result-wait-high`가 본다 | 나감 |
+| `accentury.result.wait` | Timer + P95 | 없음 | 세션의 첫 `/complete`부터 READY까지, 결과 화면 체감 대기 (KAN-284). 세션당 1건, 첫 호출 READY면 0. 경보 `result-wait-high`가 본다 | 백분위 게이지만 나감 (KAN-381) |
 | `accentury.ai.circuit.state` | Gauge | 없음 | AI 회로 (KAN-36) | 나감 |
 | `accentury.upload.temp.files` | Gauge | 없음 | backend 임시파일 잔존 (KAN-27) | 안 나감 |
 | `accentury.upload.temp.oldest.age` | Gauge | 없음 | 같은 파일의 최장 잔존 시간 | 안 나감 |
@@ -401,9 +404,9 @@ DB로 옮긴 것과 같은 이유다. 태스크마다 같은 값을 올리므로
 ### 슬랙으로도 가는 것 (KAN-273)
 
 이메일과 별도로 `#infra-alerts` 슬랙 채널에 세 가지가 온다. 위 경보 중에는 `ai-disk-high`와 `result-wait-high`(KAN-284)만 슬랙에도
-가고(ALARM과 OK), 나머지는 이메일뿐이다. 또 하나는 경보가 아니라 AI ASG의 오토스케일링 이벤트(확대, 축소, 시작 실패)다 - 스케일아웃은
-경보가 ASG 정책만 실행해 원래 아무에게도 알리지 않았다. 배포의 instance refresh로 생기는 교체는 알리지 않는다.
-확대와 축소 제목에는 변경 뒤 희망 용량이 `(현재: n대)`로 붙는다 - Lambda가 ASG를 조회해 넣는다 (슬랙 배너에는 제목만 보인다).
+가고(ALARM과 OK), 나머지는 이메일뿐이다. 또 하나는 경보가 아니라 AI ASG의 인스턴스 이벤트(시작, 종료, 시작 실패)다. KAN-381 전에는 오토스케일링 확대와 축소였고,
+1대 고정인 지금은 Unhealthy로 인한 교체가 시작과 종료로 이어서 온다. 배포의 instance refresh로 생기는 교체는 알리지 않는다.
+제목에는 변경 뒤 희망 용량이 `(현재: n대)`로 붙는다 - Lambda가 ASG를 조회해 넣는다 (슬랙 배너에는 제목만 보인다).
 마지막은 GuardDuty 결과 중 심각도 4 이상이다 (KAN-310). 계정 단위라 prod 토픽으로만 오고 환경 머리가 붙지 않는다.
 
 prod에는 `#daily-user` 채널로 응시 현황 리포트가 KST 08시부터 24시까지 짝수 정각에 온다. 음성 버킷의 키만 세어
@@ -412,8 +415,8 @@ prod에는 `#daily-user` 채널로 응시 현황 리포트가 KST 08시부터 24
 
 ### 임계치를 언제 다시 보는가
 
-- `ai_temp_residue_threshold` - 동시 추론 상한이 바뀔 때 (워커 수 `dispatch-concurrency`,
-  오토스케일링 상한 KAN-168)
+- `ai_temp_residue_threshold` - 동시 추론 상한이 바뀔 때 (워커 수 `dispatch-concurrency`, backend 태스크 수 -
+  KAN-381부터 1개 고정)
 - `analysis_backlog_threshold` - `congestion-threshold`를 바꿀 때 (이 값의 두 배가 근거다)
 - 셋 다 - 부하 테스트(KAN-40) 뒤에 실측으로 재조정한다
 - `result_wait_threshold_seconds` - 운영 1주 뒤 `accentury.result.wait` 실측 분포로 (KAN-284), 혼잡 pollAfterMs 상한을 바꿀 때

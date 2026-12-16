@@ -1,16 +1,16 @@
 # backend 서비스
 
-backend를 띄우는 ECS Fargate 서비스의 구성, 이미지 태그 정합, 태스크 재기동, 오토스케일링, 종료 동작을 다룬다.
+backend를 띄우는 ECS Fargate 서비스의 구성, 이미지 태그 정합, 태스크 재기동, 태스크 크기와 수, 종료 동작을 다룬다.
 
 관련 코드:
-- [infra/modules/fargate](../../infra/modules/fargate) (클러스터, 태스크 정의, 서비스, 역할 2개, 오토스케일링)
+- [infra/modules/fargate](../../infra/modules/fargate) (클러스터, 태스크 정의, 서비스, 역할 2개)
 - [infra/modules/config/outputs.tf](../../infra/modules/config/outputs.tf) (`parameter_names` = 태스크 정의 secrets 목록)
-- [infra/bootstrap/ecs.tf](../../infra/bootstrap/ecs.tf) (Application Auto Scaling 서비스 연결 역할)
 - [.github/workflows/deploy.yml](../../.github/workflows/deploy.yml) (이미지 반영)
 - [scripts/load_resilience.py](../../scripts/load_resilience.py) (종료 내결함성 부하 생성기)
 - `backend/src/main/java/app/accentury/backend/common/DeploymentConfigGuard.java` (기동 시 필수 설정 검사)
+- [backend/Dockerfile](../../backend/Dockerfile) (JVM 힙 비율 `MaxRAMPercentage`)
 
-이미지 반영 절차는 [deploy.md](deploy.md)에 있다. 실증 기록은 docs/wiki/infra-history.md의 KAN-165, KAN-168, KAN-169 항목이다.
+이미지 반영 절차는 [deploy.md](deploy.md)에 있다. 실증 기록은 docs/wiki/infra-history.md의 KAN-165, KAN-168, KAN-169 항목이고, 크기와 수를 줄인 결정은 docs/wiki/infra-decisions.md의 KAN-381 항목이다.
 
 ## 구성 (KAN-165)
 
@@ -19,8 +19,8 @@ backend는 `modules/fargate`가 만드는 ECS Fargate 서비스다. EC2 위 dock
 | 구성 | 값 | 비고 |
 | --- | --- | --- |
 | 클러스터 | `accentury-{env}`, 용량 공급자 `FARGATE`만 | `FARGATE_SPOT`은 연결하지 않는다(2026-09-01 결정). Container Insights 끔 |
-| 태스크 정의 | 패밀리 `accentury-{env}-backend`, 0.5 vCPU / 2 GB, `X86_64`, 컨테이너 `backend` 1개 | image = ECR `accentury/backend:<SSM IMAGE_TAG>`, secrets = config 모듈의 SSM 파라미터(staging 26개, prod 27개, 아래), `stopTimeout` 120초, awslogs `/accentury/{env}/backend`(14일), 컨테이너 healthCheck = compose와 같은 bash `/dev/tcp` 검사(interval 10초, retries 6, startPeriod 120초) |
-| 서비스 | `backend`, 처음 desired 1, 용량 공급자 전략 `FARGATE` weight 1 | 롤링 배포(min 100% / max 200%), 회로 차단기 + 자동 롤백, `health_check_grace_period_seconds` 150초, 퍼블릭 서브넷 + 퍼블릭 IP, `backend-sg`, 대상 그룹 ip:8080. 태스크 수는 오토스케일링이 1~3에서 조절하고 Terraform은 `desired_count`를 다시 보지 않는다(아래 "오토스케일링") |
+| 태스크 정의 | 패밀리 `accentury-{env}-backend`, 0.25 vCPU / 1 GB, `ARM64`(Graviton, KAN-381), 컨테이너 `backend` 1개 | image = ECR `accentury/backend:<SSM IMAGE_TAG>`, secrets = config 모듈의 SSM 파라미터(staging 26개, prod 27개, 아래), `stopTimeout` 120초, awslogs `/accentury/{env}/backend`(14일), 컨테이너 healthCheck = compose와 같은 bash `/dev/tcp` 검사(interval 10초, retries 6, startPeriod 240초). 이미지는 amd64와 arm64를 함께 담는다(`scripts/push-images.sh`) |
+| 서비스 | `backend`, desired 1 고정, 용량 공급자 전략 `FARGATE` weight 1 | 롤링 배포(min 100% / max 200%), 회로 차단기 + 자동 롤백, `health_check_grace_period_seconds` 300초, 퍼블릭 서브넷 + 퍼블릭 IP, `backend-sg`, 대상 그룹 ip:8080. 오토스케일링은 없다(아래 "태스크 크기와 수") |
 | 실행 역할 | `accentury-{env}-backend-execution` | `AmazonECSTaskExecutionRolePolicy`(ECR pull, 로그) + 이 환경 config 파라미터(secrets 목록과 같다)의 `ssm:GetParameters`. ECS 에이전트 몫이라 컨테이너 안에서는 보이지 않는다 |
 | 태스크 역할 | `accentury-{env}-backend-task` | 아래 표. 애플리케이션이 SDK 기본 체인으로 받는다. IMDS hop limit 조정이 없다 |
 
@@ -71,54 +71,54 @@ aws ecs describe-services --cluster "$cluster" --services backend --query 'servi
 
 ## 헬스체크 유예와 회로 차단기
 
-`health_check_grace_period_seconds`(150초)와 컨테이너 healthCheck `startPeriod`(120초)는 2026-09-02 staging 실측의 기동 시간(0.5 vCPU에서 Spring 기동 71초, 컨테이너 시작부터 ALB healthy까지 약 76초)에 여유를 더한 값이다. 이보다 짧으면 기동 중인 태스크를 ECS가 unhealthy로 판정해 교체를 반복하고, 회로 차단기가 3회에 배포를 접는다. 길면 죽은 이미지를 배포했을 때 회로 차단기 판정(실패 3회, 회당 grace period + 헬스체크 + 교체)이 그만큼 늦어진다.
+`health_check_grace_period_seconds`(300초)와 컨테이너 healthCheck `startPeriod`(240초)는 0.25 vCPU의 기동 추정 약 170초에 ALB 정상 판정 약 30초와 여유를 더한 값이다 (KAN-381). 0.5 vCPU에서는 기동이 약 85초(2026-12-10 prod 실측, 2026-09-02 staging 실측은 Spring 기동 71초)라 150초와 120초였고, 0.25 vCPU는 버스트가 없어 그 두 배로 본다. 값은 prod 배포 2회의 실측으로 확정한다 - 기준은 두 번 모두 기동이 유예보다 30초 이상 짧은 것이다. 이보다 짧으면 기동 중인 태스크를 ECS가 unhealthy로 판정해 교체를 반복하고, 회로 차단기가 3회에 배포를 접는다. 길면 죽은 이미지를 배포했을 때 회로 차단기 판정(실패 3회, 회당 grace period + 헬스체크 + 교체)이 그만큼 늦어진다.
 
-회로 차단기가 실패 3회를 채우는 데 15분 안팎이 걸린다. 회당 태스크 시작 45초 + (pull 재시도 약 1분 30초 또는 grace 150초 + 헬스체크 판정) + 교체 대기이고, ECS가 실패 횟수를 평가하는 주기가 더해진다. 파이프라인의 rolloutState 대기 상한 20분은 이 값 기준이다. 그보다 빨리 되돌리려면 `thresholdConfiguration`(COUNT)이 필요한데 프로바이더 6.61에 아직 없다.
+회로 차단기가 실패 3회를 채우는 데 15분 안팎이 걸린다(0.5 vCPU와 유예 150초 시절 기준, 유예 300초에서는 더 길다). 회당 태스크 시작 45초 + (pull 재시도 약 1분 30초 또는 grace + 헬스체크 판정) + 교체 대기이고, ECS가 실패 횟수를 평가하는 주기가 더해진다. 파이프라인의 rolloutState 대기 상한 20분은 이 값 기준이다. 그보다 빨리 되돌리려면 `thresholdConfiguration`(COUNT)이 필요한데 프로바이더 6.61에 아직 없다.
 
-## 오토스케일링 (KAN-168)
+## 태스크 크기와 수 (KAN-381)
 
-`modules/fargate`가 backend 서비스에 Application Auto Scaling 목표 추적 정책을 붙인다. Fargate가 해 주는 것은 "늘리라고 결정된 뒤의 실행"뿐이라 이 정책이 없으면 태스크 수는 고정이다.
+태스크는 ARM64(Graviton) 0.25 vCPU / 1 GB 1개로 고정이다 (2026-12-08, 2026-12-10 결정). 그 전에는 x86 0.5 vCPU / 2 GB를
+Application Auto Scaling이 1개에서 3개로 조절했다 (KAN-168, 목표 추적 `ALBRequestCountPerTarget` 태스크당 분당 1000건).
+결정의 근거는 2026-12-10 prod 실측이다.
 
-| 항목 | 값 | 근거 |
+| 항목 | 0.5 vCPU, 2 GB (실측) | 0.25 vCPU, 1 GB (추정) |
 | --- | --- | --- |
-| 지표 | `ALBRequestCountPerTarget`(대상 그룹의 태스크당 분당 요청 수, 1분 Sum) | 이 서비스의 부하는 세션 생성과 폴링이라는 가벼운 요청의 개수라, 태스크 하나가 포화된 뒤에야 오르는 CPU 평균보다 요청 수가 스파이크에 먼저 반응한다. |
-| 정책 | 목표 추적(`accentury-{env}-backend-requests-per-task`) | 목표값 하나로 늘리기와 줄이기가 같이 정해진다. |
-| 목표값 | 태스크당 분당 1000건 | 2026-09-03 KAN-169 부하 시험으로 확정. 산정은 docs/wiki/infra-decisions.md |
-| min / max | 1 / 3 | 2026-09-02 확정. 근거는 docs/wiki/infra-decisions.md |
-| 스케일아웃 쿨다운 | 60초 | 태스크 기동(실측 2분 안팎)보다 짧게 두어 큰 스파이크에는 연달아 늘린다. |
-| 스케일인 쿨다운 | 300초 | 줄이기는 천천히. 스케일인 경보 자체가 15분 조건이라 이 값은 연속 축소의 간격만 정한다. |
+| 평소 CPU (최근 14일 분당 최댓값) | p99 6.7%, 기동을 뺀 최고 34% | p99 약 13%, 최고 약 68% |
+| 요청량 | 피크 분당 68건, 응답 p99(시간별) 중앙값 0.16초 | 같음 |
+| 기동 시간 | 약 85초, 그동안 CPU 100% | 약 170초 |
+| 메모리 | 약 675 MB로 일정(33%) | 약 66%. 힙 상한은 60%(약 614 MB, `backend/Dockerfile`) |
 
-값은 두 환경이 같아야 하므로 tfvars가 아니라 `modules/fargate/variables.tf`의 기본값이다(`autoscaling_min_capacity`, `autoscaling_max_capacity`, `autoscaling_target_requests_per_minute`, 쿨다운 2개). 서비스의 `desired_count`는 첫 생성 값(1)일 뿐이고 그 뒤는 `ignore_changes`다. 안 그러면 스케일아웃된 상태에서 apply할 때마다 1로 되돌려 태스크를 죽인다. `desired_count`는 min과 max 사이여야 한다(variables 검증). 파이프라인(`deploy.yml`)의 `update-service`는 태스크 정의만 바꾸고 desired를 건드리지 않으므로 배포와 스케일링이 겹쳐도 된다. 서비스 연결 역할 `AWSServiceRoleForApplicationAutoScaling_ECSService`는 bootstrap이 만든다(`infra/bootstrap/ecs.tf`).
+| 값 | 어디서 바꾸나 | 비고 |
+| --- | --- | --- |
+| CPU, 메모리, 아키텍처 | `modules/fargate/variables.tf`의 `task_cpu`, `task_memory`, `cpu_architecture` 기본값 | 두 환경이 같아야 해서 tfvars가 아니다. 이미지가 두 아키텍처를 담아 `X86_64`로 되돌려도 같은 이미지가 돈다. |
+| JVM 힙 비율 | `backend/Dockerfile`의 `JAVA_OPTS`(`MaxRAMPercentage` 60) | 75%면 1 GB에서 힙이 찰 때 힙 밖 메모리(200 MB에서 300 MB)와 합쳐 한도를 넘어 Java 오류 로그 없이 강제 종료될 수 있다. 2 GB로 물러서도 60%면 힙 1.2 GB라 충분하다. |
+| 태스크 수 | `desired_count`(1) | 오토스케일링이 없어 Terraform이 이 값을 다시 소유한다. 늘리면 인메모리 상태(요청 제한, 회로, 혼잡 판정)가 태스크마다 갈라진다 (KAN-167). |
 
-**목표 추적이 경보 2개를 스스로 만들고 조건 길이가 다르다.** 이름은 `TargetTracking-service/accentury-{env}/backend-AlarmHigh-<id>`와 `...-AlarmLow-<id>`이고(출력 `backend_autoscaling_alarm_names`), AlarmHigh(스케일아웃)는 1분 x 3회 연속, AlarmLow(스케일인)는 1분 x 15회 연속이다. 부하를 끊어도 15분은 줄지 않는다. 고장이 아니다. 부하가 없을 때 AlarmLow가 ALARM에 머무는 것도 정상이다(min 1이라 더 줄지 않을 뿐). **이 둘은 SNS에 붙이지 않는다.** 늘고 주는 것은 정상 동작이고, 상한에 닿아 못 늘리는 상태는 `backend-cpu-high`가 대신 드러낸다. monitoring 모듈의 `alarm_names`에도 없다.
+1개 고정의 대가는 태스크가 죽으면 새 태스크가 기동할 때까지(0.25 vCPU에서 약 3분) 서비스가 멈추는 것이다. 배포는 롤링이라
+새 태스크가 healthy가 된 뒤 옛 태스크를 내린다. 확인 기준과 물러서는 크기는 다음과 같다 (KAN-381).
 
-동작 특성 둘(KAN-168, KAN-169 실측).
-- 스케일아웃 쿨다운 60초는 경보 창(3분)에 늘리기 전의 데이터포인트가 남아 있는 동안 한 단계를 더 늘린다(1 -> 2 뒤 바로 3). 큰 스파이크에는 의도한 동작이고 15분 뒤 스케일인이 되돌린다.
-- 스케일인은 알람 창 전체를 본다. 부하가 중간에 길게 끊겼다가 다시 들어오는 중이어도 15개 데이터포인트의 대부분이 낮으면 줄인다. 줄인 뒤 태스크 1개가 목표를 넘는 요청을 받으면 3분 뒤 다시 늘어나므로, 부하가 끊겼다 돌아오는 패턴에서는 이 왕복이 한 번 생길 수 있다. 그 사이 요청은 드레인과 graceful shutdown이 받는다.
+| 확인 | 기준 | 못 넘으면 |
+| --- | --- | --- |
+| 기동 시간 | 배포 2회 모두 헬스 체크 유예(300초)보다 30초 이상 짧다 | ARM 0.5 vCPU / 1 GB (backend 월 약 3.1만 원) |
+| 메모리 | 실사용 피크에서 최대 80% 이하이고 강제 종료가 없다 | ARM 0.25 vCPU / 2 GB (월 약 2.5만 원) |
+| 응답 시간 | p99가 바꾸기 전보다 크게 나빠지지 않는다 | 위 둘 중 원인에 맞는 쪽 |
+| 복구 시간 | 태스크를 강제로 멈춘 뒤 다시 healthy가 되기까지를 잰다 | 기록만 한다 |
 
-함정 둘.
-- 태스크가 1개일 때 `ALBRequestCountPerTarget`은 전체 요청 수와 같으므로 **목표값은 반드시 태스크당 기준으로 읽는다.**
-- 폴링이 POST라 요청 수가 실제 사용자 수보다 훨씬 크게 잡히므로 **목표값을 바꿀 때는 폴링 주기(`poll-after-ms`, `congested-poll-after-ms`)를 같이 본다.**
-
-운영 확인:
+통과하면 backend는 월 약 2.1만 원이다 (공인 IP 포함, 그 전 x86 0.5 vCPU / 2 GB는 약 4.3만 원). 운영 확인:
 
 ```
-cd infra/envs/staging
-rid=$(terraform output -raw backend_autoscaling_resource_id)
-aws application-autoscaling describe-scalable-targets --service-namespace ecs --resource-ids "$rid" \
-  --query 'ScalableTargets[0].[MinCapacity,MaxCapacity]' --output text
-aws application-autoscaling describe-scaling-activities --service-namespace ecs --resource-id "$rid" \
-  --query 'ScalingActivities[:5].[StartTime,StatusCode,Description]' --output table      # 늘고 준 이력
-aws cloudwatch describe-alarms --alarm-names $(terraform output -json backend_autoscaling_alarm_names | jq -r '.[]') \
-  --query 'MetricAlarms[].[AlarmName,StateValue,EvaluationPeriods,Threshold]' --output table
-aws cloudwatch get-metric-statistics --namespace AWS/ApplicationELB --metric-name RequestCountPerTarget \
-  --dimensions Name=TargetGroup,Value=<대상 그룹 arn_suffix> --statistics Sum --period 60 \
-  --start-time "$(date -u -v-15M +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --output table   # 분당 태스크당 요청 수
+aws ecs describe-services --cluster accentury-prod --services backend \
+  --query 'services[0].[desiredCount,runningCount,taskDefinition]' --output text
+aws ecs describe-task-definition --task-definition accentury-prod-backend \
+  --query 'taskDefinition.[cpu,memory,runtimePlatform.cpuArchitecture]' --output text
+aws cloudwatch get-metric-statistics --namespace AWS/ECS --metric-name MemoryUtilization \
+  --dimensions Name=ClusterName,Value=accentury-prod Name=ServiceName,Value=backend --statistics Maximum --period 300 \
+  --start-time "$(date -u -v-24H +%FT%TZ)" --end-time "$(date -u +%FT%TZ)" --output table   # 하루 메모리 최대
 ```
 
 ## 종료 동작 (KAN-166, KAN-169)
 
-**진행 중 분석은 SIGTERM에 잡히지 않는다.** stop-task든 스케일인이든 롤링 배포든 ECS는 먼저 ALB 대상을 등록 해제하고 드레인(대상 그룹 `deregistration_delay` 30초)을 끝낸 뒤에야 SIGTERM을 보낸다. 실측으로 호출부터 SIGTERM까지 약 50초였다. 그 사이 새 요청은 오지 않고 이미 받은 분석은 `ai-timeout`(실모델 85초, KAN-172) 안에 끝나므로, KAN-166 4단계 종료가 시작될 때 실행 중이거나 대기 중인 작업은 정상 경로에서 0건이다. KAN-166의 워커 배수(예산 90초)는 AI 응답이 ECS 드레인 창보다 길어질 때만 쓰이는 두 번째 방어선이다. `stopTimeout` 120초가 그 종료 예산이다.
+**진행 중 분석은 SIGTERM에 잡히지 않는다.** stop-task든 롤링 배포든 ECS는 먼저 ALB 대상을 등록 해제하고 드레인(대상 그룹 `deregistration_delay` 30초)을 끝낸 뒤에야 SIGTERM을 보낸다. 실측으로 호출부터 SIGTERM까지 약 50초였다. 그 사이 새 요청은 오지 않고 이미 받은 분석은 `ai-timeout`(실모델 85초, KAN-172) 안에 끝나므로, KAN-166 4단계 종료가 시작될 때 실행 중이거나 대기 중인 작업은 정상 경로에서 0건이다. KAN-166의 워커 배수(예산 90초)는 AI 응답이 ECS 드레인 창보다 길어질 때만 쓰이는 두 번째 방어선이다. `stopTimeout` 120초가 그 종료 예산이다.
 
 실패 격리와 재녹음이 실제로 쓰이는 곳은 롤링 배포의 ai 컨테이너 reload 창(약 25초)이다. 그 창에 접수된 문항은 `RETRYABLE_FAILED(ANALYSIS_UNAVAILABLE)`로 격리되고 재업로드로 COMPLETED가 된다.
 

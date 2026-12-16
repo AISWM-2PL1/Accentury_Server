@@ -136,8 +136,9 @@ resource "aws_iam_role_policy" "web_deploy" {
 # Run Command는 ASG의 InService 인스턴스를 한 대씩 순서대로 보낸다 (KAN-201 - ALB 뒤 여러 대가 한꺼번에
 # reload하면 전부 대상 그룹에서 빠진다). 인스턴스 ID는 실행 때마다 ASG에서 읽으므로(DescribeAutoScalingGroups)
 # GitHub 변수에 박히지 않고, 보낼 수 있는 대상은 여전히 이 환경 이름 태그(accentury-{env}-ai)가 붙은
-# 인스턴스뿐이다(SendCommand의 태그 조건). 한 대를 reload한 뒤 그 대상이 대상 그룹에서 healthy가 되기를
-# 기다린다(DescribeTargetHealth). backend는 EC2가 아니라 ECS 서비스라(KAN-165) Run Command 대상이 아니고,
+# 인스턴스뿐이다(SendCommand의 태그 조건). 한 대를 reload한 뒤 같은 Run Command 안에서 호스트 health 200을 보고(KAN-381),
+# ASG에 대상 그룹이 붙어 있으면 그 대상이 healthy가 되기도 기다린다(DescribeTargetHealth - 내부 ALB를 걷어 내는 전환 중에만
+# 쓰인다). backend는 EC2가 아니라 ECS 서비스라(KAN-165) Run Command 대상이 아니고,
 # 아래 ECS 문장들이 그 자리다. 파이프라인은 ai를 먼저, backend를 다음에 반영한다.
 
 data "aws_caller_identity" "current" {}
@@ -200,7 +201,8 @@ data "aws_iam_policy_document" "image_deploy" {
 
   # 순차 reload의 재료 (KAN-201): ASG의 InService 인스턴스 목록, 각 인스턴스의 SSM 에이전트 등록 여부(갓 뜬
   # 인스턴스는 1.5분에서 2분 뒤에야 등록된다), reload 뒤 대상 그룹 healthy. 전부 Describe라 리소스 수준
-  # 제한이 없는 API다.
+  # 제한이 없는 API다. 대상 그룹 조회 둘은 AI 앞에 내부 ALB가 없는 지금(KAN-381)은 ASG에 대상 그룹이 붙어 있을 때만 쓰인다 -
+  # 전환 중의 대기와, 다시 로드 밸런서를 둘 때를 위해 남긴다.
   statement {
     sid = "InspectAiHostRollout"
     actions = [

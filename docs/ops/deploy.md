@@ -62,7 +62,7 @@ scripts/publish-share-assets.sh staging     # 또는 prod
 
 | 트리거 | 하는 일 |
 | --- | --- |
-| Dev 푸시 (`backend/**`, `ai/**`, `scripts/push-images.sh`, `scripts/e2e_smoke.py`, 러너 검증 스크립트 3개, `docker-compose.yml`, `.github/workflows/deploy.yml`) | build: `scripts/push-images.sh`로 두 이미지를 commit SHA 7자리 태그로 ECR에 push(이미 있으면 건너뜀) → verify: 러너 검증(아래 절) → `verified-<sha>` 표시. 어느 환경에도 반영하지 않는다 |
+| Dev 푸시 (`backend/**`, `ai/**`, `scripts/push-images.sh`, `scripts/e2e_smoke.py`, 러너 검증 스크립트 3개, `docker-compose.yml`, `.github/workflows/deploy.yml`) | build: `scripts/push-images.sh`로 두 이미지를 commit SHA 7자리 태그로 ECR에 push(이미 있으면 건너뜀). backend는 linux/amd64와 linux/arm64를 함께 담은 멀티 아키텍처 이미지(QEMU와 buildx, KAN-381)이고 ai는 linux/amd64 하나다 → verify: 러너 검증(아래 절) → `verified-<sha>` 표시. 어느 환경에도 반영하지 않는다 |
 | Release 푸시 (같은 paths) | 빌드 없음. merge commit의 2번째 부모(Dev 끝)부터 거슬러 **처음 만나는 빌드된 SHA**가 후보다. 그 SHA에 `verified-<sha>` 태그(러너 검증 통과 표시)가 없으면 더 오래된 것으로 건너뛰지 않고 실패한다(서버 변경이 조용히 빠지는 것을 막는다). environment `prod`의 required reviewers 승인 대기 → prod 반영 → E2E 스모크(KAN-217) |
 | 수동 실행 `prod` | `image_tag`는 커밋 SHA hex(소문자, 7자에서 40자, 보통 7자)만 받고, 다른 형식이면 AWS 자격 증명을 받기 전 "수동 입력 형식 확인" 단계에서 실패한다(승인 게이트 뒤). ECR 대조는 고정 문자열 비교다. 롤백에 쓰는 직전 SSM `IMAGE_TAG`와 원격 스크립트에 넣는 태그는 ECR 태그 문자 집합(영문, 숫자, 점, 밑줄, 하이픈, 128자 이하)으로 한 번 더 검사한다. 비우면 위 승격 규칙이다. **롤백 = 이전 SHA를 `image_tag`에 넣는 것**(같은 절차, 재빌드 없음) |
 | 수동 실행 `build` | 고른 브랜치의 현재 커밋으로 Dev 푸시와 같은 build와 verify를 돈다. `image_tag`는 비운다. environment `build`의 branch policy가 Dev라 다른 브랜치에서는 역할을 맡지 못한다. Dev 푸시의 검증이 러너 사정으로 실패했을 때는 그 실행의 재실행(Re-run)이 더 간단하다 |
@@ -71,10 +71,11 @@ scripts/publish-share-assets.sh staging     # 또는 prod
 
 반영 한 번은 SSM `/accentury/{env}/IMAGE_TAG`를 새 SHA로 바꾸고(직전 값과 backend 서비스의 현재 태스크 정의를 기억), 두 갈래로 간다(KAN-165). **ai를 먼저, backend를 다음에 올린다.** backend가 새 AI 계약을 전제로 할 수 있어서다(새 AI는 옛 backend 호출을 받아야 한다).
 
-1. ai 호스트: ASG `accentury-{env}-ai`의 InService 인스턴스 ID를 조회해 한 대씩 순차로 reload한다(KAN-201, [ai-host.md "내부 ALB와 오토스케일링"](ai-host.md#내부-alb와-오토스케일링-kan-201)). 시작 전에 ASG 프로세스 `HealthCheck`, `ReplaceUnhealthy`, `AlarmNotification`을 멈추고 끝나면 어느 경로로든 되살린다. 대당 순서는 아래와 같다.
+1. ai 호스트: ASG `accentury-{env}-ai`의 InService 인스턴스 ID를 조회해 한 대씩 순차로 reload한다(KAN-201, [ai-host.md "배포 시 순차 reload"](ai-host.md#배포-시-순차-reload)). AI는 1대 고정이라(KAN-381) 보통 한 대다. 시작 전에 ASG 프로세스 `HealthCheck`, `ReplaceUnhealthy`, `AlarmNotification`을 멈추고 끝나면 어느 경로로든 되살린다. 대당 순서는 아래와 같다.
    - SSM 에이전트 등록 대기(최대 130초). 새 인스턴스는 등록에 실측 1.5분에서 2분이 걸린다.
    - SSM Run Command(`AWS-RunShellScript`, 인스턴스 ID 대상, 원격 실행 상한 1500초)로 `systemctl reload accentury`(첫 기동이면 `start`)를 부르고, 원격에서 compose.env의 IMAGE_TAG를 대조한 뒤 ai 컨테이너의 docker healthcheck가 healthy가 될 때까지 최대 600초 기다린다. 파이프라인은 그 명령의 완료를 최대 1560초 기다린다.
-   - 그 인스턴스가 ALB 대상 그룹에서 healthy가 될 때까지 최대 600초.
+   - 같은 Run Command 안에서 호스트의 `/internal/v0/health`가 200인지 확인하고(최대 60초, KAN-381), health 타이머를 한 번 돌려 reload 중에 ASG에 알린 Unhealthy를 재개 전에 되돌린다.
+   - ASG에 대상 그룹이 붙어 있으면(내부 ALB를 걷어 내는 전환 중) 그 대상이 healthy가 될 때까지 최대 600초 더 기다린다. 지금 구성에서는 대상 그룹이 없어 건너뛴다.
    - 다음 인스턴스.
 
    InService 인스턴스가 없으면(ASG 교체 중) 실패로 끝나므로 교체가 끝난 뒤 다시 실행한다. job이 취소나 timeout으로 reload 도중 죽으면 정리 스텝(`always()`)이 멈춘 ASG 프로세스를 되살린다(KAN-212). 러너 자체가 사라져 정리 스텝도 못 돌면 [ai-host.md "배포 시 순차 reload"](ai-host.md#배포-시-순차-reload)의 수동 resume 절차를 따른다.
@@ -113,7 +114,7 @@ PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke
 | --- | --- |
 | 실제 IAM 권한, SSM 값, RDS 연결(서버 인증서 검증, Secrets Manager 자격 증명) | backend는 필수 설정이 빠지면 기동을 거부하고(`DeploymentConfigGuard`) 반영이 자동 롤백된다 |
 | CloudFront와 WAF 동작 | prod 스모크가 WAF 예외 경로 하나를 확인한다 |
-| AI 호스트 부팅 스크립트와 EC2 위의 compose | 반영은 한 대씩 reload하고 docker healthcheck와 대상 그룹 healthy를 기다린다 |
+| AI 호스트 부팅 스크립트와 EC2 위의 compose | 반영은 한 대씩 reload하고 docker healthcheck와 호스트 health 200을 확인한다 |
 | 실모델 채점 정확도 | 러너는 기동과 워밍업까지만 본다. 계약 스위트 자동 실행은 KAN-380에서 한다 |
 
 테스트는 파이프라인에서 다시 돌리지 않는다. PR의 `backend-test`, `ai-test`, `compose-smoke`가 게이트다. prod E2E 스모크는 반영 직후 같은 job에서 `scripts/e2e_smoke.py`를 직접 부르고, 관리자 토큰은 prod SSM에서 읽어 합성 트래픽으로 표시한다. `e2e-smoke.yml`의 `workflow_call`을 쓰지 않는 이유는 토큰을 job output으로 넘기면 GitHub이 마스킹된 값이라며 output을 버리기 때문이다. `e2e-smoke.yml`의 `workflow_dispatch`는 승격과 무관한 수동 재실행용으로 남아 있다.

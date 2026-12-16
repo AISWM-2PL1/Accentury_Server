@@ -1,7 +1,7 @@
 # ai 전용 호스트의 운영 compose (KAN-36 A단계). staging과 prod가 이 파일 하나를 그대로 쓴다 - 환경
 # 차이는 /run/accentury/*.env(부팅마다 SSM Parameter Store에서 읽는 값)뿐이다. Terraform이 시작
 # 템플릿 user_data로 EC2의 /opt/accentury/docker-compose.yml에 놓으므로, 이 파일을 고치면 ASG가
-# 인스턴스를 교체한다 (compute/main.tf의 instance refresh - 호스트는 무상태다).
+# 인스턴스를 교체한다 (ai-host 모듈 main.tf의 instance refresh - 호스트는 무상태다).
 # backend는 ECS Fargate 서비스(modules/fargate, KAN-165)라 compose 파일이 없고, 로컬 풀스택은 레포 루트의 docker-compose.yml이다.
 #
 # 값이 채워지는 경로 (accentury-up.sh가 매 기동마다 만든다):
@@ -16,7 +16,7 @@
 # 네트워크. 같은 호스트 시절의 internal 네트워크(게이트웨이 없음)는 쓸 수 없다 - backend 태스크가
 # 8000으로 들어와야 한다. 대신 컨테이너의 인터넷과 IMDS는 호스트 iptables가 끊고(ai-egress-guard.sh,
 # DOCKER-USER 체인) 시작 템플릿의 IMDSv2 hop limit 1이 한 겹 더 막는다. 외부 미노출은 ai-sg
-# (backend-sg만 8000, KAN-165)가 성립시킨다.
+# (backend-sg만 8000, KAN-165, KAN-381)가 성립시킨다.
 
 # 로그는 CloudWatch Logs로 보낸다 (KAN-203). json-file(10m x 5)이던 동안 컨테이너 로그는 호스트 디스크에만
 # 있어, ASG가 인스턴스를 교체하면 추론 실패의 원인이 함께 사라졌다 - 실모델 전환(KAN-22) 뒤 그 원인(내용
@@ -58,6 +58,11 @@ services:
     # 호스트 재부팅이나 프로세스 사망 뒤 docker가 다시 띄운다. `docker compose stop`으로 사람이
     # 내린 경우만 예외다.
     restart: unless-stopped
+    # SIGTERM 뒤 SIGKILL까지의 시간 (KAN-381). instance refresh나 ASG 교체로 이 인스턴스가 종료될 때 uvicorn은 새 연결을
+    # 받지 않고 진행 중인 요청을 마친 뒤 내려간다 - 그 요청(AI 상한 75초)이 끝날 시간이다. 내부 ALB가 있던 동안에는 대상
+    # 그룹의 등록 해제 지연(90초)이 이 일을 했다. 기본값 10초면 추론 중인 요청이 잘린다. systemd accentury.service의
+    # TimeoutStopSec(180초, user_data.sh.tftpl) 안쪽이다.
+    stop_grace_period: 90s
     # 호스트 8000을 backend 태스크가 두드린다 (ai-base-url = http://ai.accentury.internal:8000). 전 인터페이스
     # 바인딩이지만 ai-sg가 backend-sg 소스만 허용하므로 인터넷에서는 닿지 않는다. 호스트의 health 타이머
     # (ai-health-metric.sh)도 이 포트로 127.0.0.1을 찌른다.
