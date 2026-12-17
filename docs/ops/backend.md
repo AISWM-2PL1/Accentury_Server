@@ -8,7 +8,7 @@ backend를 띄우는 ECS Fargate 서비스의 구성, 이미지 태그 정합, �
 - [.github/workflows/deploy.yml](../../.github/workflows/deploy.yml) (이미지 반영)
 - [scripts/load_resilience.py](../../scripts/load_resilience.py) (종료 내결함성 부하 생성기)
 - `backend/src/main/java/app/accentury/backend/common/DeploymentConfigGuard.java` (기동 시 필수 설정 검사)
-- [backend/Dockerfile](../../backend/Dockerfile) (JVM 힙 비율 `MaxRAMPercentage`)
+- [backend/Dockerfile](../../backend/Dockerfile) (JVM 힙 비율 `MaxRAMPercentage`, JIT 한정 `TieredStopAtLevel`)
 
 이미지 반영 절차는 [deploy.md](deploy.md)에 있다. 실증 기록은 docs/wiki/infra-history.md의 KAN-165, KAN-168, KAN-169 항목이고, 크기와 수를 줄인 결정은 docs/wiki/infra-decisions.md의 KAN-381 항목이다.
 
@@ -71,7 +71,7 @@ aws ecs describe-services --cluster "$cluster" --services backend --query 'servi
 
 ## 헬스체크 유예와 회로 차단기
 
-`health_check_grace_period_seconds`(300초)와 컨테이너 healthCheck `startPeriod`(240초)는 0.25 vCPU의 기동 추정 약 170초에 ALB 정상 판정 약 30초와 여유를 더한 값이다 (KAN-381). 0.5 vCPU에서는 기동이 약 85초(2026-12-10 prod 실측, 2026-09-02 staging 실측은 Spring 기동 71초)라 150초와 120초였고, 0.25 vCPU는 버스트가 없어 그 두 배로 본다. 값은 prod 배포 2회의 실측으로 확정한다 - 기준은 두 번 모두 기동이 유예보다 30초 이상 짧은 것이다. 이보다 짧으면 기동 중인 태스크를 ECS가 unhealthy로 판정해 교체를 반복하고, 회로 차단기가 3회에 배포를 접는다. 길면 죽은 이미지를 배포했을 때 회로 차단기 판정(실패 3회, 회당 grace period + 헬스체크 + 교체)이 그만큼 늦어진다.
+`health_check_grace_period_seconds`(300초)와 컨테이너 healthCheck `startPeriod`(240초)는 0.25 vCPU의 기동 추정 약 170초에 ALB 정상 판정 약 30초와 여유를 더한 값이다 (KAN-381). 0.5 vCPU에서는 기동이 약 85초(2026-12-10 prod 실측, 2026-09-02 staging 실측은 Spring 기동 71초)라 150초와 120초였고, 0.25 vCPU는 버스트가 없어 그 두 배로 봤다. 2026-12-16 맥 arm64 실측에서는 0.25 vCPU가 0.5 vCPU보다 2.8배 느려 기본 JIT이면 약 240초로 추정됐고, 그래서 JIT을 C1까지만 쓰게 했다(아래 "태스크 크기와 수"의 JIT 컴파일러). 그러면 약 95초로 추정된다. 값은 prod 배포 2회의 실측으로 확정한다 - 기준은 두 번 모두 기동이 유예보다 30초 이상 짧은 것이다. 이보다 짧으면 기동 중인 태스크를 ECS가 unhealthy로 판정해 교체를 반복하고, 회로 차단기가 3회에 배포를 접는다. 길면 죽은 이미지를 배포했을 때 회로 차단기 판정(실패 3회, 회당 grace period + 헬스체크 + 교체)이 그만큼 늦어진다.
 
 회로 차단기가 실패 3회를 채우는 데 15분 안팎이 걸린다(0.5 vCPU와 유예 150초 시절 기준, 유예 300초에서는 더 길다). 회당 태스크 시작 45초 + (pull 재시도 약 1분 30초 또는 grace + 헬스체크 판정) + 교체 대기이고, ECS가 실패 횟수를 평가하는 주기가 더해진다. 파이프라인의 rolloutState 대기 상한 20분은 이 값 기준이다. 그보다 빨리 되돌리려면 `thresholdConfiguration`(COUNT)이 필요한데 프로바이더 6.61에 아직 없다.
 
@@ -85,16 +85,17 @@ Application Auto Scaling이 1개에서 3개로 조절했다 (KAN-168, 목표 추
 | --- | --- | --- |
 | 평소 CPU (최근 14일 분당 최댓값) | p99 6.7%, 기동을 뺀 최고 34% | p99 약 13%, 최고 약 68% |
 | 요청량 | 피크 분당 68건, 응답 p99(시간별) 중앙값 0.16초 | 같음 |
-| 기동 시간 | 약 85초, 그동안 CPU 100% | 약 170초 |
+| 기동 시간 | 약 85초, 그동안 CPU 100% | 약 95초(C1 한정, 기본 JIT이면 약 240초) |
 | 메모리 | 약 675 MB로 일정(33%) | 약 66%. 힙 상한은 60%(약 614 MB, `backend/Dockerfile`) |
 
 | 값 | 어디서 바꾸나 | 비고 |
 | --- | --- | --- |
 | CPU, 메모리, 아키텍처 | `modules/fargate/variables.tf`의 `task_cpu`, `task_memory`, `cpu_architecture` 기본값 | 두 환경이 같아야 해서 tfvars가 아니다. 이미지가 두 아키텍처를 담아 `X86_64`로 되돌려도 같은 이미지가 돈다. |
 | JVM 힙 비율 | `backend/Dockerfile`의 `JAVA_OPTS`(`MaxRAMPercentage` 60) | 75%면 1 GB에서 힙이 찰 때 힙 밖 메모리(200 MB에서 300 MB)와 합쳐 한도를 넘어 Java 오류 로그 없이 강제 종료될 수 있다. 2 GB로 물러서도 60%면 힙 1.2 GB라 충분하다. |
+| JIT 컴파일러 | `backend/Dockerfile`의 `JAVA_OPTS`(`TieredStopAtLevel=1`, C1까지만) | 기본값이면 C2 컴파일이 기동 중의 적은 CPU를 Spring 초기화와 나눠 써 0.25 vCPU에서 기동이 크게 늘어나는 것으로 본다. 2026-12-16 맥 arm64 실측(0.25 vCPU, 1 GB 한도)의 Spring 기동은 기본 75.2초, C1만 29.4초(0.5 vCPU 기본 27.2초)였다. 대가는 최고 처리 성능이 C2보다 낮은 것인데 평소 CPU p99가 6.7%(0.5 vCPU 기준)라 여유가 있다. |
 | 태스크 수 | `desired_count`(1) | 오토스케일링이 없어 Terraform이 이 값을 다시 소유한다. 늘리면 인메모리 상태(요청 제한, 회로, 혼잡 판정)가 태스크마다 갈라진다 (KAN-167). |
 
-1개 고정의 대가는 태스크가 죽으면 새 태스크가 기동할 때까지(0.25 vCPU에서 약 3분) 서비스가 멈추는 것이다. 배포는 롤링이라
+1개 고정의 대가는 태스크가 죽으면 새 태스크가 기동할 때까지(0.25 vCPU에서 C1 한정 기준 약 2분 추정) 서비스가 멈추는 것이다. 배포는 롤링이라
 새 태스크가 healthy가 된 뒤 옛 태스크를 내린다. 확인 기준과 물러서는 크기는 다음과 같다 (KAN-381).
 
 | 확인 | 기준 | 못 넘으면 |

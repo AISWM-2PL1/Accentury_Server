@@ -90,7 +90,7 @@ variable "backend_cpu_evaluation_periods" {
 
 variable "backend_memory_threshold" {
   type        = number
-  description = "backend ECS 서비스 메모리 평균(%) 상한 (KAN-165). 힙 상한이 태스크 메모리의 75%라 그 위는 네이티브 영역까지 차오른 상태다."
+  description = "backend ECS 서비스 메모리 평균(%) 상한 (KAN-165). 힙 상한이 태스크 메모리의 60%(backend/Dockerfile, KAN-381 - 그 전 2 GB에서는 75%)이고 힙 밖 메모리가 1 GB의 20~30%라, 이 값을 넘으면 힙이 상한 가까이 찼거나 힙 밖 메모리가 불어난 상태다."
   default     = 85
 
   validation {

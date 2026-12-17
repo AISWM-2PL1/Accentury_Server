@@ -357,4 +357,4 @@ backend는 호스트가 없다 - [`backend.md`](backend.md)의 `describe-service
 호스트 8000(ai-sg가 backend-sg만 허용)을 발행하고 `restart: unless-stopped`라 프로세스가 죽으면 docker가 다시 띄우며,
 호스트가 재부팅되면 systemd 유닛이 SSM 값을 새로 읽어 `up -d`를 다시 건다. ai 호스트 자체가 죽거나 호스트가 Unhealthy를
 알리면 ASG가 교체하고, 새 인스턴스는 준비된 뒤 이름을 자기 IP로 바꾼다 (KAN-381). backend 태스크가 죽으면 ECS 서비스가
-새 태스크를 띄운다 - 1개 고정이라 그동안(0.25 vCPU에서 약 3분) 서비스가 멈춘다.
+새 태스크를 띄운다 - 1개 고정이라 그동안(0.25 vCPU에서 C1 한정 기준 약 2분 추정) 서비스가 멈춘다.

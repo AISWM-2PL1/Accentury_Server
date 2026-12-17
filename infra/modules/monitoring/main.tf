@@ -221,7 +221,7 @@ resource "aws_cloudwatch_metric_alarm" "backend_cpu_high" {
   tags = { Name = "${local.name}-backend-cpu-high" }
 }
 
-# 메모리: JVM 힙은 태스크 2 GB의 75%(1.5 GB)이고 힙이 마르면 ExitOnOutOfMemoryError로 즉시 죽어 ECS가 태스크를
+# 메모리: JVM 힙 상한은 태스크 1 GB의 60%(약 614 MB, KAN-381 - 그 전 2 GB에서는 75%)이고 힙이 마르면 ExitOnOutOfMemoryError로 즉시 죽어 ECS가 태스크를
 # 교체한다 (backend/Dockerfile). 그 사망은 no-healthy-target으로 사후에 알지만, 이 경보는 그 전에 "차오르고
 # 있다"를 알린다 - 메모리 누수와 크기 부족을 재기동 반복 전에 잡는다. 3분 연속이면 GC 뒤에도 안 내려가는 상태다.
 resource "aws_cloudwatch_metric_alarm" "backend_memory_high" {

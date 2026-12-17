@@ -11,7 +11,7 @@ azs                  = ["ap-northeast-2a", "ap-northeast-2c"]
 public_subnet_cidrs  = ["10.1.0.0/24", "10.1.1.0/24"]
 private_subnet_cidrs = ["10.1.10.0/24", "10.1.11.0/24"]
 
-# backend는 EC2가 아니라 Fargate 서비스다 (KAN-165). 태스크 크기(0.5 vCPU / 2 GB)는 두 환경이 같아 모듈 기본값이다.
+# backend는 EC2가 아니라 Fargate 서비스다 (KAN-165). 태스크 크기(ARM64 0.25 vCPU / 1 GB, KAN-381)는 두 환경이 같아 모듈 기본값이다.
 db_instance_class = "db.t4g.micro"
 
 # AI 추론 호스트 (KAN-36). c7i.large(vCPU 2, 메모리 4GiB)다 (KAN-370). Whisper를 파인튜닝 small(OpenVINO int8 QAT)로
