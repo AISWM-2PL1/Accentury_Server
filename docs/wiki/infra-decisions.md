@@ -365,7 +365,8 @@ backend가 새 AI 계약을 전제로 할 수 있어 AI가 먼저 올라와야 �
 한 번만 돌고(`FROM --platform=$BUILDPLATFORM`) arm64 실행 스테이지만 QEMU로 만든다. Spot과 EC2는 쓰지 않는다 - 태스크가 1개라
 Spot 회수가 곧 장애이고, EC2 t4g.small(디스크와 공인 IP 포함 월 약 3.2만 원)은 Fargate ARM 소형보다 비싸고 무중단 배포와 자동
 롤백을 잃는다. 기준을 못 넘으면 메모리는 2 GB로, 기동은 0.5 vCPU로 하나씩 물러선다 ([`docs/ops/backend.md`](../ops/backend.md)
-"태스크 크기와 수").
+"태스크 크기와 수"). 2026-12-16 맥 arm64 실측에서 0.25 vCPU 기동이 0.5 vCPU보다 2.8배 느려(기본 JIT이면 약 240초 추정)
+JIT을 C1까지만 쓰게 했다(`backend/Dockerfile`의 `TieredStopAtLevel=1`, 약 95초 추정).
 #### 배포 역할은 레포마다 하나 - Server는 이미지 배포, App은 웹 배포 (KAN-306, 2026-11-04)
 
 레포 분리(KAN-221, 2026-09-22) 때는 환경마다 배포 역할 하나를 두 레포가 같이 맡게 했다. 그 역할에 웹 배포 정책(버킷 PutObject, CloudFront 무효화)과 이미지 배포 정책(AI 호스트 Run Command, ECS 리비전과 서비스 갱신, 관리자 토큰 읽기, staging ECR push)이 함께 붙어 있어, 웹 번들만 올리는 App 레포의 environment 토큰으로도 AI 호스트 root 셸과 ECS 배포가 됐다. 2026-11-03 보안 전면 검수의 Medium 항목이라 역할을 `github-deploy`(Server, image-deploy만)와 `github-web-deploy`(App, web-deploy만)로 나눴다. 신뢰 정책 sub는 역할마다 자기 레포 두 줄(구형식, 불변 형식)뿐이다. 변수는 `github_repositories` 목록 대신 `github_server_repository`, `github_app_repository` 둘이다. GitHub 변수는 Server `AWS_DEPLOY_ROLE_ARN`(이미지 배포 역할), App `AWS_WEB_DEPLOY_ROLE_ARN`(웹 배포 역할)로 이름을 나눠 변수 이름 혼동은 막았다 (PR #63 리뷰). 맞는 변수에 다른 레포나 다른 환경의 역할 ARN을 넣는 값 혼동은 막지 못하고, 그 경우 신뢰 정책에서 Not authorized로 실패한다 (docs/ops/github.md "environment 변수"). 완화 요소(environment 이름에 묶인 sub, IMMUTABLE ECR 태그, prod required reviewers)는 그대로다.
@@ -622,7 +623,7 @@ CPU는 Fargate 0.5 vCPU에 버스트가 없다는 점 때문이다. t3.small은 
 끌어 썼지만 여기서는 항상 정확히 0.5라 평균이 지속적으로 높으면 요청이 느려지는
 중이자 태스크 크기 상향 신호다 (오토스케일링 KAN-168은 CPU가 아니라 요청 수로
 늘린다). 5분 연속을 요구해 기동 직후 JIT 스파이크와 스모크 한 바퀴로는 서지 않는다.
-메모리는 힙이 태스크 2 GB의 75%라 그 위는 네이티브 영역까지 차오른 상태이고, 힙이 마르면
+메모리는 힙이 태스크 2 GB의 75%라(KAN-381부터는 1 GB의 60%) 그 위는 네이티브 영역까지 차오른 상태이고, 힙이 마르면
 `ExitOnOutOfMemoryError`로 태스크가 죽어 `no-healthy-target`이 사후에 잡는다. 이 경보는
 그 전에 "차오르고 있다"를 알린다. 둘 다 결측(태스크 0개)은 정상으로 센다. 그것은
 `no-healthy-target` 몫이다.

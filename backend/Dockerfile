@@ -62,7 +62,12 @@ EXPOSE 8080
 # 60%는 Fargate 태스크 1GB 기준이다 (KAN-381, 그 전 2GB에서는 75%). 힙 상한이 약 614MB이고, 남는 약 400MB에 힙 밖
 # 메모리(클래스 정보, JIT 코드, 스레드 스택, AWS 클라이언트 버퍼 - 200MB에서 300MB)가 든다. 75%(768MB)면 힙이 찰 때
 # 합이 1GB를 넘어 컨테이너가 Java 오류 로그 없이 강제 종료(OOM kill)될 수 있다. 2GB로 물러서도 60%면 힙 1.2GB라 충분하다.
-ENV JAVA_OPTS="-XX:MaxRAMPercentage=60.0 -XX:InitialRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError"
+# JIT 컴파일러는 C1까지만 쓴다(TieredStopAtLevel=1, KAN-381). 기본값은 자주 도는 코드를 C2로 한 번 더 깊게 최적화하는데,
+# 버스트가 없는 Fargate 0.25 vCPU에서는 그 컴파일이 기동 중의 적은 CPU를 Spring 초기화와 나눠 써 기동이 크게 늘어나는 것으로 본다.
+# 2026-12-16 맥 arm64 실측(CPU 0.25, 메모리 1GB 한도)에서 Spring 기동은 기본 75.2초, C1만 29.4초였다(CPU 0.5 기본은 27.2초).
+# 대가는 최고 처리 성능이 C2보다 낮은 것인데, prod 평소 CPU는 분당 p99 6.7%(0.5 vCPU 기준)라 여유가 크다.
+# 오래 도는 CPU 작업이 생기거나 태스크를 0.5 vCPU 이상으로 키우면 이 옵션을 다시 본다.
+ENV JAVA_OPTS="-XX:MaxRAMPercentage=60.0 -XX:InitialRAMPercentage=50.0 -XX:+ExitOnOutOfMemoryError -XX:TieredStopAtLevel=1"
 
 # exec로 넘겨 java가 PID 1이 되게 한다 - 그래야 docker stop의 SIGTERM이 셸에 먹히지 않고
 # 스프링의 우아한 종료까지 도달한다.

@@ -100,13 +100,13 @@ variable "stop_timeout" {
 
 variable "health_check_grace_period_seconds" {
   type        = number
-  description = "태스크 시작 뒤 ALB와 컨테이너 헬스체크 실패를 무시하는 초. JVM 기동(Flyway + 컨텍스트)이 끝나기 전에 ECS가 태스크를 죽이지 않게 한다. 0.5 vCPU에서는 기동이 약 85초(프로세스 시작부터 90초, 2026-12-10 prod 실측)라 150초였다. 0.25 vCPU에서는 기동이 약 170초로 늘어날 것으로 보고(추정) 거기에 ALB 정상 판정 약 30초와 여유를 더해 300초로 늘렸다 (KAN-381). 값은 prod 실측으로 확정한다 - 기준은 배포 2회 모두 기동이 이 값보다 30초 이상 짧은 것이다. 이보다 짧으면 기동 중 태스크가 교체를 반복하고, 길면 죽은 이미지의 회로 차단기 판정(3회)이 그만큼 늦어진다."
+  description = "태스크 시작 뒤 ALB와 컨테이너 헬스체크 실패를 무시하는 초. JVM 기동(Flyway + 컨텍스트)이 끝나기 전에 ECS가 태스크를 죽이지 않게 한다. 0.5 vCPU에서는 기동이 약 85초(프로세스 시작부터 90초, 2026-12-10 prod 실측)라 150초였다. 0.25 vCPU에서는 기동이 약 170초로 늘어날 것으로 보고(추정) 거기에 ALB 정상 판정 약 30초와 여유를 더해 300초로 늘렸다 (KAN-381). 2026-12-16 맥 arm64 실측 배율로 다시 추정하면 기본 JIT은 약 240초, backend/Dockerfile의 C1 한정(TieredStopAtLevel=1)으로는 약 95초다. 값은 prod 실측으로 확정한다 - 기준은 배포 2회 모두 기동이 이 값보다 30초 이상 짧은 것이다. 이보다 짧으면 기동 중 태스크가 교체를 반복하고, 길면 죽은 이미지의 회로 차단기 판정(3회)이 그만큼 늦어진다."
   default     = 300
 }
 
 variable "container_health_start_period" {
   type        = number
-  description = "컨테이너 healthCheck의 startPeriod 초 - 이 동안의 실패는 retries에 세지 않는다. ECS 상한은 300이다. 0.25 vCPU의 기동 추정 약 170초(KAN-381)에 여유를 둔 값이고, 그 뒤로도 retries 6 x interval 10초가 더 있어 unhealthy 판정은 최소 300초 뒤다."
+  description = "컨테이너 healthCheck의 startPeriod 초 - 이 동안의 실패는 retries에 세지 않는다. ECS 상한은 300이다. 0.25 vCPU의 기동 추정 약 170초(KAN-381)에 여유를 둔 값이고, 그 뒤로도 retries 6 x interval 10초가 더 있어 unhealthy 판정은 최소 300초 뒤다. 2026-12-16 맥 arm64 실측 배율로 다시 추정한 기동은 backend/Dockerfile의 C1 한정으로 약 95초, 기본 JIT이면 약 240초다."
   default     = 240
 
   validation {
