@@ -13,8 +13,8 @@ AWS 스택 2벌(staging, prod)을 같은 모듈에서 tfvars만 바꿔 짓는다
 | Terraform 작업 규칙, 처음 구축, 재구축, 철거, staging 끄기와 켜기 | [`docs/ops/teardown.md`](../docs/ops/teardown.md) |
 | GitHub 환경, 변수, 브랜치 보호, Dependabot | [`docs/ops/github.md`](../docs/ops/github.md) |
 | 이미지 배포, 롤백, Release 승격, 정적 자산 게시(App Link, 등급 이미지), 모델 베이스 이미지 push | [`docs/ops/deploy.md`](../docs/ops/deploy.md) |
-| backend Fargate 서비스와 오토스케일링 | [`docs/ops/backend.md`](../docs/ops/backend.md) |
-| ai 호스트(ASG, 내부 ALB, 부팅, AMI 갱신, 교체) | [`docs/ops/ai-host.md`](../docs/ops/ai-host.md) |
+| backend Fargate 서비스(크기와 태스크 수) | [`docs/ops/backend.md`](../docs/ops/backend.md) |
+| ai 호스트(ASG, 이름 등록, 부팅, AMI 갱신, 교체) | [`docs/ops/ai-host.md`](../docs/ops/ai-host.md) |
 | SSM 파라미터, 시크릿 회전, 재구축 뒤 자리 표시 값 주입 | [`docs/ops/secrets-ssm.md`](../docs/ops/secrets-ssm.md) |
 | WAF, 전송 구간 TLS, GuardDuty와 CloudTrail | [`docs/ops/waf-edge.md`](../docs/ops/waf-edge.md) |
 | 경보, 슬랙 알림 | [`docs/ops/alarms.md`](../docs/ops/alarms.md) |
@@ -32,16 +32,16 @@ infra/
                       state 백엔드(S3), ECR 리포지토리 3개, GitHub OIDC 공급자, ECS 서비스 연결 역할,
                       음성 전용 버킷 accentury-voice-<계정>(voice.tf), CloudTrail과 GuardDuty(audit.tf)
   modules/
-    network/          VPC, 서브넷, 보안 그룹 5종(alb, backend, rds, ai_alb, ai), 내부 호출용 프라이빗 DNS 영역
+    network/          VPC, 서브넷, 보안 그룹 4종(alb, backend, rds, ai), 내부 호출용 프라이빗 DNS 영역
     data/             RDS PostgreSQL 16
-    fargate/          backend ECS Fargate 서비스 - 클러스터, 태스크 정의, 서비스, 실행 역할과 태스크 역할, 로그 그룹, 목표 추적 오토스케일링 min 1 max 3
-    ai-host/          ai 전용 EC2 - ASG(min 1 max 3), 내부 ALB, 부팅 자산 S3 버킷, 운영 compose, 기동 스크립트, systemd 유닛, egress 가드와 health 타이머
+    fargate/          backend ECS Fargate 서비스 - 클러스터, 태스크 정의(ARM64 0.25 vCPU / 1 GB), 서비스(태스크 1개), 실행 역할과 태스크 역할, 로그 그룹
+    ai-host/          ai 전용 EC2 - ASG(1대 고정)와 시작 수명 주기 훅, 부팅 자산 S3 버킷, 운영 compose, 기동 스크립트, systemd 유닛, egress 가드와 health 타이머(이름 등록과 상태 보고)
     ai-ami/           ai 호스트 사전 적재 AMI용 EC2 Image Builder 파이프라인. 쓰지 않아 두 환경 모두 꺼 두었다
     config/           backend, ai 환경 변수의 정본인 SSM 파라미터와 시크릿 (write-only 시크릿은 state에 값이 없다)
     edge/             internal ALB(대상 그룹 ip), VPC 오리진, CloudFront, web S3 버킷
     waf/              CloudFront 앞단 웹 ACL. us-east-1 프로바이더로 호출한다
     monitoring/       SNS 이메일과 CloudWatch 경보 16개
-    slack-alerts/     슬랙 Chatbot 채널 설정, 스케일링 알림 Lambda(scale_notify), 음성 수집 리포트 Lambda와 Scheduler,
+    slack-alerts/     슬랙 Chatbot 채널 설정, AI 인스턴스 교체 알림 Lambda(scale_notify), 음성 수집 리포트 Lambda와 Scheduler,
                       GuardDuty 결과 규칙과 전달 실패 경보(prod만)
     deploy/           GitHub Actions가 OIDC로 맡는 환경별 배포 역할
   envs/
@@ -66,7 +66,7 @@ diff -r infra/envs/staging infra/envs/prod
 ## 구성도
 
 요청은 위에서 아래로 한 줄로만 내려가고, 각 단계는 바로 앞 단계의 보안 그룹만 허용한다 (참조 사슬).
-인터넷에서 ALB, 8080, 8000, 5432에 직접 닿을 길이 없고, ai는 ai 내부 ALB만 8000으로 부를 수 있으며
+인터넷에서 ALB, 8080, 8000, 5432에 직접 닿을 길이 없고, ai는 backend 태스크만 8000으로 부를 수 있으며
 backend는 요청마다 공유 시크릿 헤더를 싣는다.
 
 ```
@@ -101,21 +101,18 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   퍼블릭 서브넷 x2           ▼
   ┌──────────────────────────────────────────────────────────────┐
   │ ECS 클러스터 accentury-{env}  용량 공급자 FARGATE만               │
-  │   서비스 backend  태스크 1~3개(요청 수 목표 추적), 롤링 배포, 회로 차단기 + 자동 롤백          │
-  │   태스크 정의 accentury-{env}-backend  0.5 vCPU / 2 GB, x86_64   │
+  │   서비스 backend  태스크 1개, 롤링 배포, 회로 차단기 + 자동 롤백 │
+  │   태스크 정의 accentury-{env}-backend  0.25 vCPU / 1 GB, ARM64   │
   │   ┌──────────────┐  awsvpc ENI + 퍼블릭 IP                      │
   │   │ backend :8080│ Spring Boot, secrets = SSM (staging 26개, prod 27개), 로그 → CloudWatch │
   │   └──┬───────┬───┘  stopTimeout 120초, 회로 상태 지표              │
   └──────┼───────┼────────────────────────────────────────────────┘
-         │       │ http://ai.accentury.internal:8000 (= ai 내부 ALB alias)
-         │       │ + X-Accentury-Internal-Token (ai-alb-sg: backend-sg만 8000)
-         │       ▼
-         │      내부 ALB accentury-{env}-ai-alb ── 대상 그룹 8000 (least_outstanding_requests)
-         │       │ (ai-sg: ai-alb-sg만 8000)
+         │       │ http://ai.accentury.internal:8000 (= 준비된 AI 인스턴스가 쓰는 A 레코드)
+         │       │ + X-Accentury-Internal-Token (ai-sg: backend-sg만 8000)
          │       ▼
          │      ┌──────────────────────────────────────────────────────┐
-         │      │ ai 호스트 EC2 c7i.large x86, ASG min 1 max 3             │
-         │      │   PROCESSING >= 10 이면 +1, <= 1 이면 -1               │
+         │      │ ai 호스트 EC2 c7i.large x86, ASG 1대 고정             │
+         │      │   health 200 뒤 레코드 UPSERT, 그다음 시작 훅 완료     │
          │      │   루트 40GiB, ai 컨테이너 mem_limit 3g                 │
          │      │   iptables DOCKER-USER: 컨테이너 → VPC 밖 egress DROP  │
          │      │   IMDSv2 hop limit 1, health 타이머 → CloudWatch       │
@@ -160,9 +157,8 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   웹 번들은 Accentury_App의 web-deploy.yml이 S3 업로드 + CloudFront 무효화를 한다
 
 운영
-  ├─ CloudWatch 경보 16개 → SNS 이메일 (일부는 슬랙)
-  ├─ ai 호스트 스케일링 경보 2개 (ASG 정책용)
-  ├─ 슬랙 Chatbot: 인프라 알림 채널, 스케일링 알림(EventBridge → Lambda scale_notify),
+  ├─ CloudWatch 경보 15개 → SNS 이메일 (일부는 슬랙)
+  ├─ 슬랙 Chatbot: 인프라 알림 채널, AI 인스턴스 교체 알림(EventBridge → Lambda scale_notify),
   │    음성 수집 리포트(Scheduler → Lambda voice_report, prod만)
   ├─ 감사: CloudTrail(관리 이벤트), GuardDuty(S3 보호, 심각도 4 이상은 인프라 알림 채널로)
   └─ Terraform: bootstrap + envs/{staging,prod}
@@ -190,8 +186,8 @@ Terraform 입력의 차이는 `diff -r infra/envs/staging infra/envs/prod`가 �
 | GuardDuty 결과 슬랙 알림 | 끔 | 켬 | `slack_guardduty_findings_enabled` - slack-alerts 모듈의 GuardDuty 결과 규칙, 대상, infra 토픽 정책의 `events.amazonaws.com` 허용, 전달 실패 경보. GuardDuty가 계정 단위라 한 환경만 켠다 |
 | AI AMI 파이프라인 | 끔 | 끔 | `ai_ami_pipeline_enabled` - `modules/ai-ami`. 구운 AMI를 쓰지 않아 두 환경 모두 끈다. 다시 실험할 때만 prod에서 켠다 |
 
-두 환경이 같은 값이라 표에서 뺀 것: backend 태스크 0.5 vCPU / 2 GB와 오토스케일링 1~3(`modules/fargate` 기본값), AI 호스트
-c7i.large와 루트 40GiB(`ai_instance_type`, `ai_root_volume_size`), AI ASG max 3(`ai_max_size`), 음성 저장(`training_bucket_enabled`,
+두 환경이 같은 값이라 표에서 뺀 것: backend 태스크 ARM64 0.25 vCPU / 1 GB 1개(`modules/fargate` 기본값), AI 호스트 1대
+c7i.large와 루트 40GiB(`ai_instance_type`, `ai_root_volume_size`), 음성 저장(`training_bucket_enabled`,
 접두사는 env 이름), 관리자 토큰과 내부 호출 토큰(환경별 난수, write-only).
 
 staging 설정으로 prod에 닿을 수 없는 이유: VPC가 분리돼 있고(피어링 없음), backend
@@ -210,7 +206,7 @@ staging 설정으로 prod에 닿을 수 없는 이유: VPC가 분리돼 있고(�
 | 사전 요건, 실행 절차, teardown 절차 | [`docs/ops/teardown.md`](../docs/ops/teardown.md) |
 | GitHub 설정 (KAN-127) | [`docs/ops/github.md`](../docs/ops/github.md) |
 | App Link 검증 파일 (KAN-32), 등급 공유 이미지 (KAN-132), 이미지 배포 파이프라인과 롤백 (KAN-128), 실모델 베이스 이미지 push (KAN-173) | [`docs/ops/deploy.md`](../docs/ops/deploy.md) |
-| backend Fargate 서비스 (KAN-165), backend 오토스케일링 (KAN-168) | [`docs/ops/backend.md`](../docs/ops/backend.md) |
+| backend Fargate 서비스 (KAN-165), 크기와 태스크 수 (KAN-381) | [`docs/ops/backend.md`](../docs/ops/backend.md) |
 | 종료 내결함성 실증 (KAN-169) | [`docs/wiki/infra-history.md`](../docs/wiki/infra-history.md) |
 | 로그 전송 차단 실증 (KAN-203, `modules/ai-host/docker-compose.ai.yml` 주석이 가리킨다) | [`docs/wiki/infra-history.md`](../docs/wiki/infra-history.md)의 "로그 전송 차단 실증" 항목, 재현 절차는 [`docs/ops/observability.md`](../docs/ops/observability.md) "로그 전송 차단 재현 절차" |
 | ai 호스트 컨테이너 기동 (KAN-124, KAN-36, KAN-201) | [`docs/ops/ai-host.md`](../docs/ops/ai-host.md), SSM과 시크릿 부분은 [`docs/ops/secrets-ssm.md`](../docs/ops/secrets-ssm.md) |

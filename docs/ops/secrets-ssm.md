@@ -45,7 +45,7 @@ backend 몫은 staging 26개, prod 27개다 (`modules/config/outputs.tf`의 `par
 | `ai/ACCENTURY_AI_ANALYSIS_TIMEOUT_SECONDS` | `75` (config 변수) | String | - | ai 호스트만. AI 자신의 분석 상한 ([ai-host.md](ai-host.md#분석-시간-예산-kan-172-확정)). |
 | `SPRING_PROFILES_ACTIVE` | `deploy` (두 환경 동일) | String | 스위치 | 이 프로파일에서만 가드가 돈다. |
 | `SPRING_DATASOURCE_URL` | `jdbc:aws-wrapper:postgresql://<RDS 주소>/accentury?secretsManagerSecretId=<마스터 시크릿 ARN>&sslmode=verify-full&sslrootcert=/app/certs/rds-global-bundle.pem` | String | 필수 | 사용자 이름과 비밀번호는 URL에 시크릿 ID가 있으면 비어 있어도 된다 (아래 "DB 비밀번호 파라미터는 없다"). |
-| `ACCENTURY_ANALYSIS_AIBASEURL` | `http://ai.accentury.internal:8000` (내부 ALB alias, 두 환경 동일) | String | 필수 | |
+| `ACCENTURY_ANALYSIS_AIBASEURL` | `http://ai.accentury.internal:8000` (AI 인스턴스가 자기 사설 IP로 쓰는 A 레코드, KAN-381. 두 환경 동일) | String | 필수 | |
 | `ACCENTURY_ANALYSIS_AITOKEN` | ephemeral 난수 48자 영숫자, write-only (KAN-242) | SecureString | 필수 | backend가 AI 호출마다 `X-Accentury-Internal-Token`으로 싣는다. |
 | `ACCENTURY_ANALYSIS_AITIMEOUT` | `85s` | String | - | 분석 시간 예산. |
 | `ACCENTURY_ANALYSIS_PROCESSINGTIMEOUT` | `300s` | String | - | 분석 시간 예산. |

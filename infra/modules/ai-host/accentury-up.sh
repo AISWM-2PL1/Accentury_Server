@@ -1,5 +1,5 @@
 #!/bin/bash
-# ai 컨테이너 기동 (KAN-124, 전용 호스트 KAN-36, ALB 뒤 KAN-201). systemd accentury.service의 ExecStart와 ExecReload가 부른다.
+# ai 컨테이너 기동 (KAN-124, 전용 호스트 KAN-36, 1대 고정 KAN-381). systemd accentury.service의 ExecStart와 ExecReload가 부른다.
 #
 #   1. IMDSv2로 자기 인스턴스 ID를 읽는다 - 컨테이너 로그 스트림 이름에 쓴다.
 #   2. SSM Parameter Store에서 이 호스트 몫을 읽어 /run/accentury/*.env를 만든다.
@@ -7,9 +7,10 @@
 #   3. ECR에 로그인한다 (토큰은 12시간짜리라 매 기동마다 새로 받는다).
 #   4. docker compose up -d
 #
-# KAN-36에서는 3번 앞에 프라이빗 영역에 자기 사설 IP로 A 레코드를 UPSERT하는 단계가 있었다 - backend가 부르는
-# 고정 이름(ai.accentury.internal)이 인스턴스 하나를 가리키던 시절이다. KAN-201부터 그 이름은 앞단 내부 ALB의
-# alias(Terraform 소유)이고 대상 등록은 ASG가 하므로, 이 스크립트는 자기 주소를 어디에도 알리지 않는다.
+# 이 스크립트는 자기 주소를 어디에도 알리지 않는다. backend가 부르는 고정 이름(ai.accentury.internal)을 자기 사설
+# IP로 UPSERT하는 일은 health 타이머(ai-health-metric.sh)가 한다 (KAN-381) - 컨테이너가 health 200이 된 뒤에야 바꿔야
+# instance refresh 동안 옛 인스턴스가 끝까지 호출을 받는데, 이 스크립트는 compose up 직후(모델 적재 전)에 끝난다.
+# KAN-36에서는 이 자리(3번 앞)에서 UPSERT했고, KAN-201에서 KAN-381까지는 그 이름이 내부 ALB의 alias였다.
 #
 # backend는 이 호스트에 없다 - ECS Fargate 서비스(infra/modules/fargate, KAN-165)가 SSM 값을 태스크 정의의
 # secrets로 받는다. 배포 파이프라인(KAN-128)은 SSM의 IMAGE_TAG를 새 SHA로 바꾼 뒤 이 호스트에서
@@ -159,5 +160,5 @@ retry compose_up
 
 # 배포를 거듭하면 이전 SHA 이미지가 루트 볼륨에 쌓인다 - ECR 라이프사이클 정책은
 # 원격만 정리한다 (Codex P2). 어느 컨테이너도 쓰지 않는 이미지를 지운다. 롤백은 ECR에서
-# 다시 당기면 되므로(최근 50개 보관) 로컬 사본을 남길 이유가 없다. 실패해도 기동은 성공이다.
+# 다시 당기면 되므로(verified 빌드 최근 20개, infra/bootstrap/ecr.tf) 로컬 사본을 남길 이유가 없다. 실패해도 기동은 성공이다.
 docker image prune -af > /dev/null || echo "이미지 정리 실패 - 기동에는 영향 없음" >&2

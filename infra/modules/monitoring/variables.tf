@@ -23,16 +23,6 @@ variable "target_group_arn_suffix" {
   description = "대상 그룹의 CloudWatch 차원 값 (aws_lb_target_group.arn_suffix, targetgroup/이름/id 형태)"
 }
 
-variable "ai_alb_arn_suffix" {
-  type        = string
-  description = "AI 호스트 앞 내부 ALB의 CloudWatch 차원 값 (ai-host 모듈 alb_arn_suffix, KAN-201)"
-}
-
-variable "ai_target_group_arn_suffix" {
-  type        = string
-  description = "AI 대상 그룹의 CloudWatch 차원 값 (ai-host 모듈 target_group_arn_suffix, KAN-201)"
-}
-
 variable "db_instance_identifier" {
   type        = string
   description = "RDS 인스턴스 식별자 (DBInstanceIdentifier 차원)"
@@ -78,7 +68,7 @@ variable "rds_free_storage_threshold_bytes" {
 
 variable "backend_cpu_threshold" {
   type        = number
-  description = "backend ECS 서비스 CPU 평균(%) 상한 (KAN-165). Fargate 0.5 vCPU는 버스트가 없어 지속 80%면 요청이 느려지는 구간이다."
+  description = "backend ECS 서비스 CPU 평균(%) 상한 (KAN-165). Fargate 태스크(0.25 vCPU, KAN-381)는 버스트가 없어 지속 80%면 요청이 느려지는 구간이다."
   default     = 80
 
   validation {
@@ -100,7 +90,7 @@ variable "backend_cpu_evaluation_periods" {
 
 variable "backend_memory_threshold" {
   type        = number
-  description = "backend ECS 서비스 메모리 평균(%) 상한 (KAN-165). 힙 상한이 태스크 메모리의 75%라 그 위는 네이티브 영역까지 차오른 상태다."
+  description = "backend ECS 서비스 메모리 평균(%) 상한 (KAN-165). 힙 상한이 태스크 메모리의 60%(backend/Dockerfile, KAN-381 - 그 전 2 GB에서는 75%)이고 힙 밖 메모리가 1 GB의 20~30%라, 이 값을 넘으면 힙이 상한 가까이 찼거나 힙 밖 메모리가 불어난 상태다."
   default     = 85
 
   validation {

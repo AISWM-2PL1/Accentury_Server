@@ -28,9 +28,10 @@
   aws acm add-tags-to-certificate --region ap-northeast-2 --certificate-arn <arn> --tags Key=accentury-role,Value=wildcard
   ```
 
-- ECR 이미지 (KAN-120): backend Fargate 태스크(runtime_platform X86_64)와 ai 호스트(c7i.large)가 모두 x86_64이므로 이미지는
-  linux/amd64여야 한다. `scripts/push-images.sh`의 기본 PLATFORM이 그 값이다 (KAN-124에서 고정). arm64 이미지를 배포하면
-  태스크가 exec format error로 바로 죽고 회로 차단기가 되돌린다 ([deploy.md "이미지 배포 파이프라인과 롤백"](deploy.md#이미지-배포-파이프라인과-롤백-kan-128)).
+- ECR 이미지 (KAN-120): backend Fargate 태스크는 ARM64(Graviton, KAN-381)이고 ai 호스트(c7i.large)는 x86_64다. 그래서
+  backend 이미지는 linux/amd64와 linux/arm64를 함께 담은 멀티 아키텍처 이미지이고 ai 이미지는 linux/amd64 하나다
+  (`scripts/push-images.sh`의 `BACKEND_PLATFORMS`와 `PLATFORM`). 태스크나 호스트의 아키텍처가 이미지에 없으면 exec format error로
+  바로 죽고, backend는 회로 차단기가 되돌린다 ([deploy.md "이미지 배포 파이프라인과 롤백"](deploy.md#이미지-배포-파이프라인과-롤백-kan-128)).
   ECR 리포지토리 자체는 bootstrap 스택이 소유한다. 실모델 베이스 이미지(`accentury/ai-model`)도 같은 이유로 linux/amd64여야
   한다. 이 리포지토리만 CI가 아니라 모델 담당이 직접 push한다 ([deploy.md "실모델 베이스 이미지 push"](deploy.md#실모델-베이스-이미지-push-kan-173), KAN-173).
 - 첫 apply 전에 SSM `/accentury/{env}/IMAGE_TAG`가 있어야 한다 (KAN-165). fargate 모듈이 이 값을 태스크 정의 image에 읽으므로
@@ -78,7 +79,7 @@ terraform apply
 | ECR `accentury/backend`, `accentury/ai`, `accentury/ai-model` | IMMUTABLE. 라이프사이클: 태그 없는 이미지 1일. backend와 ai는 `verified-` 태그가 붙은 이미지 최근 20개(빌드 20번)를 남기고, 그 밖의 태그 있는 이미지는 모든 이미지를 센 최근 10개 항목 안에 들 때만 남긴다. ai-model은 다시 만들 수 없어 개수로 지우지 않는다. 롤백이 이전 SHA를 다시 당기므로 prod 이미지와 그 직전 이미지가 남아 있어야 한다 |
 | GitHub Actions OIDC 공급자 `token.actions.githubusercontent.com` | KAN-127. 계정에 1개뿐이라 여기서 만든다. envs/*의 deploy 모듈이 data 소스로 조회하므로 bootstrap apply가 먼저다 |
 | ECS 서비스 연결 역할 `AWSServiceRoleForECS` | KAN-165. 계정에 1개뿐이다. 없으면 envs apply의 클러스터 생성이 실패한다 |
-| `AWSServiceRoleForApplicationAutoScaling_ECSService` | KAN-168. 같은 이유다. 없으면 envs apply의 scalable target 등록이 실패한다 |
+| `AWSServiceRoleForApplicationAutoScaling_ECSService` | KAN-168. backend 오토스케일링의 scalable target 등록에 필요했다. KAN-381에서 오토스케일링을 걷어 내 envs는 더 쓰지 않지만 bootstrap에 남아 있다 |
 | CloudTrail trail `accentury-account-audit`, 로그 버킷 `accentury-cloudtrail-<account_id>`, GuardDuty detector | KAN-245 ([waf-edge.md "전송 구간과 엣지 보안"](waf-edge.md#전송-구간과-엣지-보안-kan-245)) |
 
 세 리포지토리(`accentury/backend`, `accentury/ai`, `accentury/ai-model`)는 모두 `ecr.tf`가 처음 만든다. 옛 계정에서 배포용 둘을
@@ -126,29 +127,20 @@ staging을 검증한 뒤에 같은 모듈로 prod를 짓는다. 순서를 강제
   aws elbv2 describe-target-health --target-group-arn <대상 그룹 arn>   # 태스크 IP 하나가 healthy
   ```
 
-- backend 오토스케일링 (KAN-168): scalable target이 min 1 max 3으로 등록됐고 목표 추적 경보 2개가 생겼는지. 부하가 없으면
-  AlarmLow(스케일인)는 ALARM, AlarmHigh는 OK가 정상이다. min 1이라 더 줄지 않을 뿐이다 ([backend.md "오토스케일링"](backend.md#오토스케일링-kan-168)).
+- backend 태스크 수 (KAN-381): 서비스 desired가 1이고 오토스케일링 대상이 없다. KAN-168의 오토스케일링(1~3)은 걷어 냈다.
 
-  ```
-  aws application-autoscaling describe-scalable-targets --service-namespace ecs \
-    --resource-ids "$(terraform output -raw backend_autoscaling_resource_id)" \
-    --query 'ScalableTargets[0].[MinCapacity,MaxCapacity]' --output text
-  aws cloudwatch describe-alarms --alarm-names $(terraform output -json backend_autoscaling_alarm_names | jq -r '.[]') \
-    --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
-  ```
-
-- ai 호스트 (KAN-36, ALB는 KAN-201): ASG에 인스턴스 1대가 InService이고 AI 대상 그룹에서 healthy이며, 프라이빗 영역의
-  `ai.accentury.internal` A 레코드가 내부 ALB의 alias인지. 새 인스턴스가 healthy가 되기까지 약 3분 20초 걸린다 (docker 설치 +
-  이미지 pull + 모델 적재, 실측은 history의 KAN-201 항목, ([ai-host.md "내부 ALB와 오토스케일링"](ai-host.md#내부-alb와-오토스케일링-kan-201))).
+- ai 호스트 (KAN-36, KAN-381): ASG에 인스턴스 1대가 InService이고, 프라이빗 영역의 `ai.accentury.internal`이 그 인스턴스의
+  사설 IP를 가리키는 일반 A 레코드(TTL 10)인지. 레코드는 Terraform이 아니라 인스턴스가 health 200을 본 뒤 쓴다 - 새 인스턴스가
+  준비되기까지 약 3분 20초 걸린다 (docker 설치 + 이미지 pull + 모델 적재, 실측은 history의 KAN-201 항목). ASG를 처음 만드는 apply에서는
+  시작 수명 주기 훅이 ASG 뒤에 생겨 첫 인스턴스가 훅 없이 InService가 된다 - 정상이다 ([ai-host.md "이름 등록과 교체"](ai-host.md#이름-등록과-교체-kan-381)).
 
   ```
   aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names "$(terraform output -raw ai_asg_name)" \
     --query 'AutoScalingGroups[0].Instances[].[InstanceId,LifecycleState,HealthStatus]' --output table
-  aws elbv2 describe-target-health --target-group-arn "$(aws elbv2 describe-target-groups \
-    --names "$(terraform output -raw ai_target_group_name)" --query 'TargetGroups[0].TargetGroupArn' --output text)" \
-    --query 'TargetHealthDescriptions[].[Target.Id,TargetHealth.State]' --output table
   aws route53 list-resource-record-sets --hosted-zone-id "$(terraform output -raw private_zone_id)" \
-    --query "ResourceRecordSets[?Type=='A'].[Name,AliasTarget.DNSName]" --output table
+    --query "ResourceRecordSets[?Type=='A'].[Name,TTL,ResourceRecords[0].Value]" --output table
+  aws autoscaling describe-lifecycle-hooks --auto-scaling-group-name "$(terraform output -raw ai_asg_name)" \
+    --query 'LifecycleHooks[].[LifecycleHookName,HeartbeatTimeout,DefaultResult]' --output table
   ```
 
 - 음성 전용 S3 (KAN-201, KAN-269, 두 환경): 버킷은 bootstrap이 만든다. **bootstrap apply가 이 apply보다 먼저다.** 여기서는
@@ -213,6 +205,8 @@ terraform apply
 9. 철거 때 `DEPLOY_PAUSED`를 걸어 뒀으면 두 레포에서 지운다 (아래 철거 절).
 
 ## staging 끄기와 켜기
+
+> KAN-381(2026-12) 뒤에는 이 절이 맞지 않는다. backend 오토스케일링(아래 확장 대상 `register-scalable-target`)과 AI ASG의 최대 3, AI 대상 그룹(`accentury-staging-ai-tg`)이 없어졌다 - 그대로 따라 하면 Terraform이 모르는 오토스케일링 대상이 생긴다. 새 계정에는 staging이 없고, 이 절의 정리는 KAN-379(staging 코드 정리)에서 한다.
 
 2026-10-14부터 staging은 쓰지 않는 동안 **destroy가 아니라 수동 정지**로 비용을 줄인다. destroy는 RDS를 스냅샷 없이
 지우고(staging tfvars `db_skip_final_snapshot = true`), 손으로 넣은 SSM 시크릿도 자리 표시 값으로 되돌리기 때문이다. 정지는

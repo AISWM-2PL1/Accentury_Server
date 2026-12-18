@@ -4,11 +4,11 @@
 #                 (2026-09-01 결정: base 1이 온디맨드라 절감이 0에 가깝고, 용량 부족 시 온디맨드로 대체하지
 #                 않는 위험만 더한다). 서비스는 launch_type이 아니라 용량 공급자 전략으로 만들어, 나중에 Spot을
 #                 붙일 때 전략만 바꾸면 된다.
-#   태스크 정의   패밀리 accentury-{env}-backend. 0.5 vCPU / 2 GB, x86_64, 컨테이너 backend 하나. 환경 변수는
+#   태스크 정의   패밀리 accentury-{env}-backend. 0.25 vCPU / 1 GB, ARM64(Graviton, KAN-381), 컨테이너 backend 하나. 환경 변수는
 #                 SSM /accentury/{env}/* 를 secrets로 주입한다 (목록은 config 모듈 출력이고 정본은 backend의
 #                 DeploymentConfigGuard.SSM_NAMES다). stopTimeout 120초 (KAN-166 종료 예산).
-#   서비스        backend. 처음 desired 1이고 그 뒤는 Application Auto Scaling이 min 1에서 max 3 사이로 조절한다
-#                 (KAN-168, 아래 "오토스케일링"). ALB 대상 그룹(ip)에 붙고 회로 차단기와 자동 롤백을 켠다. 퍼블릭 서브넷 + 퍼블릭 IP다 - VPC 엔드포인트 5종(월 약 47달러)을 두지 않는 결정이고
+#   서비스        backend. 태스크 1개 고정이다 (KAN-381 - KAN-168의 오토스케일링 1~3을 걷어 냈다, 아래 서비스의 desired_count).
+#                 ALB 대상 그룹(ip)에 붙고 회로 차단기와 자동 롤백을 켠다. 퍼블릭 서브넷 + 퍼블릭 IP다 - VPC 엔드포인트 5종(월 약 47달러)을 두지 않는 결정이고
 #                 (티켓), 인바운드는 backend-sg가 alb-sg만 허용하므로 닫혀 있다.
 #   역할 2개      실행 역할(ECS 에이전트 몫: ECR pull, awslogs, SSM 파라미터 읽기)과 태스크 역할(애플리케이션
 #                 몫: RDS 마스터 시크릿, CloudWatch 지표). EC2 시절 인스턴스 역할 하나가 둘로 나뉜다.
@@ -236,12 +236,13 @@ resource "aws_ecs_task_definition" "backend" {
   # 패밀리의 최신 ACTIVE 리비전을 state로 읽는다 (파일 머리). 파이프라인이 리비전을 올려도 drift가 아니다.
   track_latest = true
 
-  # 이미지는 linux/amd64다 (scripts/push-images.sh 기본값, ai 호스트와 같다). 태스크 정의에 아키텍처를 못 박아야
-  # ECS가 arm64 이미지를 x86 태스크에 올려 exec format error로 죽는 일이 plan이 아니라 배포에서만 드러나는 것을
-  # 막지는 못하지만, 어느 아키텍처로 뜨는지는 여기서 분명해진다.
+  # ARM64(Graviton)다 (KAN-381). backend 이미지는 linux/amd64와 linux/arm64를 함께 담은 멀티 아키텍처 이미지라
+  # (scripts/push-images.sh) 이 값을 X86_64로 되돌려도 같은 이미지가 돈다. 이 변경 전에 만든 amd64 전용 이미지로
+  # 롤백할 때만 X86_64여야 한다 - arm64 태스크에 amd64 전용 이미지를 올리면 exec format error로 죽고, 그것은 plan이
+  # 아니라 배포에서 드러난다 (회로 차단기가 되돌린다).
   runtime_platform {
     operating_system_family = "LINUX"
-    cpu_architecture        = "X86_64"
+    cpu_architecture        = var.cpu_architecture
   }
 
   container_definitions = jsonencode([
@@ -314,8 +315,9 @@ resource "aws_ecs_service" "backend" {
   cluster         = aws_ecs_cluster.this.arn
   task_definition = aws_ecs_task_definition.backend.arn
 
-  # 첫 생성 때의 값이다. 그 뒤로는 목표 추적 정책(아래)이 desired를 바꾸므로 Terraform은 이 속성을 보지 않는다
-  # (lifecycle ignore_changes) - 안 그러면 스케일아웃된 상태에서 apply할 때마다 1로 되돌려 태스크를 죽인다.
+  # 1개 고정이다 (KAN-381). 오토스케일링(KAN-168)을 걷어 내 이 값을 움직이는 것이 없으므로 Terraform이 다시 소유한다.
+  # 대가는 태스크가 죽으면 새 태스크가 기동할 때까지(0.25 vCPU에서 약 3분) 서비스가 멈추는 것이다 - 배포는 롤링이라
+  # 새 태스크가 healthy가 된 뒤 옛 태스크를 내린다.
   desired_count = var.desired_count
 
   # launch_type 대신 전략으로 - Spot을 붙일 때 이 블록만 바꾼다 (파일 머리).
@@ -330,7 +332,7 @@ resource "aws_ecs_service" "backend" {
   #
   # 배포 중 두 태스크가 겹치는 몇 분은 인메모리 상태(요청 제한, 회로, 혼잡 판정)가 갈라지고 디스패처도 둘이다 -
   # "태스크 1개 고정" 전제의 의도된 예외다. KAN-166이 이 겹침(롤링 배포)을 전제로 종료 순서를 만들었고, 상시
-  # 다중 태스크의 방침은 KAN-167이, 오토스케일링은 KAN-168이 정한다. min 0 / max 100(끊고 새로 띄우기)으로
+  # 다중 태스크의 방침은 KAN-167이 정했다(오토스케일링 KAN-168은 KAN-381에서 걷어 냈다). min 0 / max 100(끊고 새로 띄우기)으로
   # 겹침을 없애는 대안은 배포마다 수 분의 전면 중단을 만들어 기각했다 (2026-09-02 리뷰에서 재확인).
   deployment_minimum_healthy_percent = 100
   deployment_maximum_percent         = 200
@@ -340,8 +342,8 @@ resource "aws_ecs_service" "backend" {
     rollback = true
   }
 
-  # 기동 중 ALB와 컨테이너 헬스체크 실패를 무시하는 시간. Fargate 0.5 vCPU는 버스트가 없어 JVM 기동이 t3.small보다
-  # 느리다 - 값은 staging 실측으로 정한다 (variables.tf).
+  # 기동 중 ALB와 컨테이너 헬스체크 실패를 무시하는 시간. Fargate는 버스트가 없어 0.25 vCPU에서는 JVM 기동이
+  # 0.5 vCPU의 약 두 배다 (KAN-381) - 값의 근거는 variables.tf.
   health_check_grace_period_seconds = var.health_check_grace_period_seconds
 
   network_configuration {
@@ -372,66 +374,4 @@ resource "aws_ecs_service" "backend" {
     aws_iam_role_policy_attachment.execution_managed,
     aws_iam_role_policy.task,
   ]
-
-  lifecycle {
-    # 오토스케일링(KAN-168)이 소유하는 값. 프로바이더 문서가 권하는 방식이다 - min/max를 바꾸려면 아래 scalable
-    # target의 변수를 바꾼다.
-    ignore_changes = [desired_count]
-  }
-}
-
-# ---- 오토스케일링 (KAN-168) ----
-
-# Application Auto Scaling 목표 추적. Fargate가 해 주는 것은 "늘리라고 결정된 뒤의 실행"뿐이라 정책이 없으면
-# 태스크 수는 고정이다. 지표는 ALBRequestCountPerTarget(대상 그룹의 태스크당 분당 요청 수, 1분 Sum)이고 목표값
-# 하나로 늘리기와 줄이기가 같이 정해진다. CPU가 아니라 요청 수인 이유는 스파이크 반응이 빠르고(CPU 평균은 태스크
-# 하나가 포화된 뒤에야 오른다), 이 서비스의 부하가 세션 생성과 폴링이라는 가벼운 요청의 개수라서다.
-#
-# 상한 3의 근거: AI 서버가 EC2 1대라 backend를 늘려도 분석 처리량은 늘지 않는다. backend 확장은 세션 생성과 폴링
-# 요청을 버티는 용도이고, 분석 대기는 혼잡 판정(pollAfterMs 3000ms, KAN-167)이 흡수한다. 하한 1의 근거는
-# variables.tf autoscaling_min_capacity.
-#
-# 목표 추적은 CloudWatch 경보 2개를 스스로 만든다 (이름 TargetTracking-service/<클러스터>/<서비스>-AlarmHigh|Low-<id>,
-# 출력 autoscaling_alarm_names). 조건 길이가 다르다 - AlarmHigh(스케일아웃)는 1분 x 3회 연속, AlarmLow(스케일인)는
-# 1분 x 15회 연속이라 부하를 끊어도 15분은 줄지 않는다. 고장이 아니다. 경보는 SNS에 붙이지 않는다 - 늘고 주는
-# 것은 정상 동작이고, 상한에 닿아 못 늘리는 상태는 backend-cpu-high(monitoring)가 대신 드러낸다.
-#
-# 서비스 연결 역할 AWSServiceRoleForApplicationAutoScaling_ECSService는 bootstrap이 만든다 (bootstrap/ecs.tf) -
-# 첫 RegisterScalableTarget이 자동 생성하려 들지만 호출자에게 iam:CreateServiceLinkedRole이 필요하고 두 환경
-# 스택이 각자 만들면 두 번째가 EntityAlreadyExists로 실패한다 (ECS 역할과 같은 이유).
-
-resource "aws_appautoscaling_target" "backend" {
-  service_namespace  = "ecs"
-  scalable_dimension = "ecs:service:DesiredCount"
-  resource_id        = "service/${aws_ecs_cluster.this.name}/${aws_ecs_service.backend.name}"
-  min_capacity       = var.autoscaling_min_capacity
-  max_capacity       = var.autoscaling_max_capacity
-
-  lifecycle {
-    precondition {
-      condition     = var.desired_count >= var.autoscaling_min_capacity && var.desired_count <= var.autoscaling_max_capacity
-      error_message = "desired_count(${var.desired_count})는 autoscaling_min_capacity(${var.autoscaling_min_capacity})와 autoscaling_max_capacity(${var.autoscaling_max_capacity}) 사이여야 합니다 - 첫 생성 직후 스케일링이 즉시 되돌립니다 (KAN-168)."
-    }
-  }
-}
-
-# resource_label은 "app/<alb>/<id>/targetgroup/<tg>/<id>"다 - ALB arn_suffix와 대상 그룹 arn_suffix를 /로 이은 것.
-# 목표값 산정 근거는 variables.tf autoscaling_target_requests_per_minute (KAN-169 부하 시험이 확정한다).
-resource "aws_appautoscaling_policy" "backend_requests" {
-  name               = "${local.family}-requests-per-task"
-  policy_type        = "TargetTrackingScaling"
-  service_namespace  = aws_appautoscaling_target.backend.service_namespace
-  scalable_dimension = aws_appautoscaling_target.backend.scalable_dimension
-  resource_id        = aws_appautoscaling_target.backend.resource_id
-
-  target_tracking_scaling_policy_configuration {
-    target_value       = var.autoscaling_target_requests_per_minute
-    scale_out_cooldown = var.autoscaling_scale_out_cooldown
-    scale_in_cooldown  = var.autoscaling_scale_in_cooldown
-
-    predefined_metric_specification {
-      predefined_metric_type = "ALBRequestCountPerTarget"
-      resource_label         = "${var.alb_arn_suffix}/${var.target_group_arn_suffix}"
-    }
-  }
 }

@@ -150,6 +150,7 @@
   스케일링 이점이 없고 GPU 선택지가 Fargate에 없기 때문이다. 1대 고정(ASG min 1 max 1)이라 교체 동안
   분석은 끊기고 회로가 열렸다 닫힌다 - 2대 이상은 내부 LB(월 약 20달러)가 필요해 미뤘다.
   **지금 (2026-10-29)**: KAN-201(2026-09-11)이 내부 ALB와 오토스케일링(min 1, max 3)을 두 환경에 넣었다. [`docs/ops/ai-host.md`](../ops/ai-host.md).
+  **지금 (2026-12-16)**: KAN-381이 ALB와 오토스케일링을 다시 걷어 내고 1대로 고정한다 (아래 "ai 호스트, SSM과 시크릿"의 KAN-381 항목). 교체 동안 분석이 끊기지 않는 것은 시작 수명 주기 훅이 맡는다.
 - **backend가 AI를 부르는 이름은 Route 53 프라이빗 영역 (KAN-36)**: ASG가 인스턴스를 교체하면 사설
   IP가 바뀌므로 주소를 SSM에 박을 수 없다. 인스턴스가 부팅 시 자기 IP로 `ai.accentury.internal` A
   레코드(TTL 10초)를 UPSERT하고 backend는 이름만 안다 - `ACCENTURY_ANALYSIS_AIBASEURL`의 정본은 여전히
@@ -159,6 +160,8 @@
   풀리므로 충돌하지 않고 tfvars 차이도 늘지 않는다.
   **지금 (2026-10-29)**: 인스턴스가 A 레코드를 UPSERT하지 않는다. `ai.accentury.internal`은 Terraform이 소유한 내부 ALB의
   alias 레코드다(KAN-201, `modules/ai-host/main.tf`의 `aws_route53_record.ai`). 이름이 정본이라는 결정은 그대로다.
+  **지금 (2026-12-16)**: KAN-381부터 다시 인스턴스가 UPSERT한다(TTL 10초, IAM은 그 이름, A 타입, UPSERT만). KAN-36과 달리 부팅
+  스크립트가 아니라 health 타이머가 health 200을 본 뒤에 쓰고, 레코드는 `removed` 블록으로 Terraform 관리에서만 뺐다.
 - **내부 호출은 보안 그룹 + 공유 시크릿 헤더 (KAN-36)**: 같은 compose 네트워크였을 때는 "backend만
   부른다"가 네트워크 구조로 보장됐다. 호스트가 갈라지면 ai-sg(ec2-sg만 8000)가 한 겹이고, 잘못 붙은
   SG나 뒤에 추가되는 VPC 안 호스트를 위해 `X-Accentury-Internal-Token`을 요청마다 대조한다
@@ -169,6 +172,7 @@
   열어 `ai-circuit-open` 경보로 드러낸다. ai 쪽은 운영 compose가 `ACCENTURY_AI_INTERNAL_TOKEN_REQUIRED=true`를
   주므로 토큰 없이는 기동하지 않는다 (fail-closed, backend 가드와 대칭).
   **지금 (2026-10-29)**: ai-sg는 ai-alb-sg만 8000으로 받는다(KAN-201, `modules/network/main.tf`의 `ai_from_ai_alb`). 토큰 대조는 그대로다.
+  **지금 (2026-12-16)**: KAN-381부터 다시 backend-sg만 8000으로 받는다(`ai_from_backend`).
 - **ai 컨테이너의 인터넷과 IMDS 차단은 호스트 iptables (KAN-36)**: 같은 호스트 시절의 internal
   네트워크는 8000을 발행해야 하는 전용 호스트에서 쓸 수 없고, 보안 그룹 egress는 호스트와 컨테이너를
   못 가른다(호스트는 ECR, SSM, Route 53, CloudWatch에 나가야 한다). 그래서 `DOCKER-USER` 체인에
@@ -182,6 +186,7 @@
   내보내 이름당 요금을 묶는다. 대안(회로 열림을 KAN-38로 미루기)은 "AI가 떠 있어도 추론만 죽은
   장애를 아무도 모른다"는 이유로 기각됐다.
   **지금 (2026-10-29)**: KAN-201부터 내부 ALB 대상 그룹이 있어 `ai-alb-no-healthy-host` 경보가 더해졌다. 지금 경보 목록은 [`docs/ops/alarms.md`](../ops/alarms.md).
+  **지금 (2026-12-16)**: KAN-381에서 ALB와 함께 `ai-alb-no-healthy-host`를 없애고 `ai-unhealthy`가 다시 정본이다.
 - **파이프라인은 ai 호스트를 먼저 reload하고 롤백은 역순이다 (KAN-36)**: backend가 새 AI 계약을 전제로
   할 수 있어 AI가 먼저 올라와야 하고(새 AI는 옛 backend 호출을 받아야 한다), 롤백은 backend를 먼저
   되돌려 "옛 AI + 새 backend" 창을 만들지 않는다. Run Command 대상은 두 호스트의 Name 태그이고
@@ -346,6 +351,22 @@ backend가 새 AI 계약을 전제로 할 수 있어 AI가 먼저 올라와야 �
 - 값은 두 환경이 같아야 하므로 tfvars가 아니라 모듈 기본값에 둔다.
 - 목표 추적이 만드는 AlarmHigh, AlarmLow는 SNS에 붙이지 않는다. 늘고 주는 것은 정상 동작이고, 상한에 닿아 못 늘리는 상태는 `backend-cpu-high`가 대신 드러낸다.
 
+
+**지금 (2026-12-16)**: KAN-381에서 backend 오토스케일링을 걷어 내고 태스크 1개로 고정한다 (바로 아래).
+
+#### backend를 ARM64 0.25 vCPU / 1 GB 1개로 (KAN-381, 2026-12-10 결정)
+
+2026-12-10 prod 실측(0.5 vCPU / 2 GB x86)은 평소 CPU p99 6.7%, 기동을 뺀 최고 34%, 메모리 약 675 MB(33%)로 일정했고 요청은 피크에도
+분당 68건이었다. 0.25 vCPU / 1 GB ARM64(Graviton)면 backend가 월 약 4.3만 원에서 약 2.1만 원이 된다(공인 IP 포함). 늘어나는 것은
+기동 시간(약 85초에서 약 170초 추정, 그동안 CPU 100%)이라 헬스 체크 유예를 150초에서 300초로, 컨테이너 startPeriod를 120초에서
+240초로 늘린다 - 그대로 두면 배포마다 새 태스크가 죽고 롤백된다. 힙 비율은 75%에서 60%로 낮춘다(`backend/Dockerfile`, 2026-12-16
+결정) - 1 GB의 75%면 힙이 찰 때 힙 밖 메모리(200 MB에서 300 MB)와 합쳐 한도를 넘어 Java 오류 로그 없이 강제 종료될 수 있다.
+이미지는 amd64와 arm64를 함께 담는다 - 같은 이미지를 x86 태스크 정의로도 되돌릴 수 있어야 해서다. Gradle은 빌드 머신 아키텍처로
+한 번만 돌고(`FROM --platform=$BUILDPLATFORM`) arm64 실행 스테이지만 QEMU로 만든다. Spot과 EC2는 쓰지 않는다 - 태스크가 1개라
+Spot 회수가 곧 장애이고, EC2 t4g.small(디스크와 공인 IP 포함 월 약 3.2만 원)은 Fargate ARM 소형보다 비싸고 무중단 배포와 자동
+롤백을 잃는다. 기준을 못 넘으면 메모리는 2 GB로, 기동은 0.5 vCPU로 하나씩 물러선다 ([`docs/ops/backend.md`](../ops/backend.md)
+"태스크 크기와 수"). 2026-12-16 맥 arm64 실측에서 0.25 vCPU 기동이 0.5 vCPU보다 2.8배 느려(기본 JIT이면 약 240초 추정)
+JIT을 C1까지만 쓰게 했다(`backend/Dockerfile`의 `TieredStopAtLevel=1`, 약 95초 추정).
 #### 배포 역할은 레포마다 하나 - Server는 이미지 배포, App은 웹 배포 (KAN-306, 2026-11-04)
 
 레포 분리(KAN-221, 2026-09-22) 때는 환경마다 배포 역할 하나를 두 레포가 같이 맡게 했다. 그 역할에 웹 배포 정책(버킷 PutObject, CloudFront 무효화)과 이미지 배포 정책(AI 호스트 Run Command, ECS 리비전과 서비스 갱신, 관리자 토큰 읽기, staging ECR push)이 함께 붙어 있어, 웹 번들만 올리는 App 레포의 environment 토큰으로도 AI 호스트 root 셸과 ECS 배포가 됐다. 2026-11-03 보안 전면 검수의 Medium 항목이라 역할을 `github-deploy`(Server, image-deploy만)와 `github-web-deploy`(App, web-deploy만)로 나눴다. 신뢰 정책 sub는 역할마다 자기 레포 두 줄(구형식, 불변 형식)뿐이다. 변수는 `github_repositories` 목록 대신 `github_server_repository`, `github_app_repository` 둘이다. GitHub 변수는 Server `AWS_DEPLOY_ROLE_ARN`(이미지 배포 역할), App `AWS_WEB_DEPLOY_ROLE_ARN`(웹 배포 역할)로 이름을 나눠 변수 이름 혼동은 막았다 (PR #63 리뷰). 맞는 변수에 다른 레포나 다른 환경의 역할 ARN을 넣는 값 혼동은 막지 못하고, 그 경우 신뢰 정책에서 Not authorized로 실패한다 (docs/ops/github.md "environment 변수"). 완화 요소(environment 이름에 묶인 sub, IMMUTABLE ECR 태그, prod required reviewers)는 그대로다.
@@ -371,6 +392,33 @@ GA4 ID를 같이 쓰면 staging 확인 트래픽이 prod 집계에 섞인다. Ad
 #### ai 호스트 앞단을 내부 ALB로, max 3 (KAN-201)
 
 A 레코드 UPSERT는 1대 전제라 2대가 떠도 마지막에 뜬 1대만 호출을 받는다. 그래서 내부 ALB alias로 바꾸고 ASG를 열었다. 대상 그룹 알고리즘은 `least_outstanding_requests`다 - AI는 단일 lock이라 라운드 로빈이면 한 대에 2건이 겹친다. max 3은 비용 상한이다 (vCPU 쿼터로는 64대). 축소는 확대보다 훨씬 느리게(15분) 접는다 - 늘어난 동안만 과금이기 때문이다. backend 태스크가 호스트에 직접 닿는 길은 두지 않는다 (backend-sg -> ai-alb-sg -> ai-sg).
+
+**지금 (2026-12-16)**: KAN-381에서 ALB와 오토스케일링을 걷어 낸다 (바로 아래).
+
+#### 내부 ALB와 오토스케일링을 걷어 내고 1대 고정, 이름은 준비된 인스턴스가 쓴다 (KAN-381, 2026-12-08 결정)
+
+내부 ALB가 월 약 2.5만 원(부가세 포함, 1달러 1,400원)이었고, 지난 30일 prod에서 AI가 늘어나 있던 시간은 약 48 인스턴스-시간뿐이었다.
+그래서 ALB, 대상 그룹, 확대와 축소 정책, 피크 예약을 지우고 ASG를 최소, 최대, 희망 1로 고정한다. 대가는 저녁 피크에 AI가 늘어나지
+않아 결과 대기가 길어지는 것이다 (2026-11-17 밤 확대된 인스턴스가 일하기 전 결과 대기 P95가 135초, KAN-363). 앞단 CloudFront용 ALB는
+그대로다. 2026-12-12 착수 검토에서 측정한 t3.medium은 응답이 4배 이상 느리고 37%가 제한 시간을 넘겨 쓰지 않는다 (c7i.large 유지).
+
+ALB가 하던 일 셋을 각각 다른 것이 맡는다 (2026-12-16 착수 검토, AWS 문서 근거).
+
+| ALB가 하던 일 | 맡는 것 | 왜 |
+| --- | --- | --- |
+| backend가 부르는 이름의 실체 | 준비된 인스턴스가 자기 사설 IP로 UPSERT하는 A 레코드 (KAN-36 방식) | 1대 고정이라 이름이 인스턴스 하나를 가리켜도 된다. 2대가 함께 InService면 서로 덮어쓰므로 대수를 늘리려면 로드 밸런서를 다시 둔다. |
+| instance refresh가 새 인스턴스의 준비를 기다리는 일 | 시작 수명 주기 훅 (health 200과 레코드 UPSERT 뒤 CONTINUE, 15분 제한, 기본 ABANDON) | EC2 상태 검사만 있으면 refresh는 모델을 올리는 중인 인스턴스도 준비로 보고 워밍업 뒤 옛 인스턴스를 끈다. 그대로 두면 교체 때마다 1~2분 분석이 끊긴다. |
+| AI가 응답하지 않는 인스턴스의 교체 | 호스트의 `SetInstanceHealth` (health 3회 연속 실패, docker starting은 세지 않음, 회복하면 Healthy로 되돌림) | 배포는 reload 동안 ReplaceUnhealthy를 멈추는데 그사이 찍힌 Unhealthy는 재개 즉시 교체되므로, reload 워밍업은 세지 않고 회복하면 되돌린다. |
+
+등록 해제 지연(90초)의 자리는 compose `stop_grace_period` 90초가 맡는다. UPSERT 한 번으로 alias가 일반 A로 바뀌고 반대로도 되는 것은
+AWS 문서에 없어 2026-12-16 시험 영역에서 확인했다. 레코드는 Terraform이 계속 소유하면 plan마다 alias로 되돌리려 하므로 `removed`
+블록(`destroy = false`)으로 관리에서만 뺐다. ASG 최대가 1이어도 최대 정상 비율 200%면 교체 동안 2대가 될 수 있다(AWS Compute 블로그
+2023-11-15). 그렇지 않더라도 최소 100%라 옛 인스턴스를 먼저 끄지 않고 refresh가 실패할 뿐이라 그때 최대를 2로 올린다.
+
+살아 있는 prod의 전환 순서는 `-target`으로 나눈 apply 여러 번이다 ([`docs/ops/ai-host.md`](../ops/ai-host.md) "내부 ALB에서 옮기는
+순서"). ASG 리소스 하나에 시작 템플릿 교체와 대상 그룹 떼기가 함께 있어, 부팅 자산을 바꾸는 단계는 시작 템플릿만 apply하고 instance
+refresh를 손으로 시작한다. 또 `-target`은 대상이 기대는 리소스의 변경까지 함께 적용하므로(2026-12-16 로컬 시험) backend 서비스를
+참조하는 모듈은 AI 경로 단계의 대상에서 뺀다.
 
 #### dispatch-concurrency 1 -> 3, 확대 판정 2분 -> 1분 (KAN-272, 2026-10-06)
 
@@ -401,6 +449,8 @@ ELB 상태 검사를 보는 ASG는 컨테이너가 내려간 인스턴스를 유
 #### ai-unhealthy 통계를 Maximum으로, 정본은 ai-alb-no-healthy-host (KAN-201)
 
 Minimum이면 새로 뜬 인스턴스의 워밍업(0)이 확대할 때마다 운다. ALB 대상 그룹 HealthyHostCount가 정본이고 호스트 타이머 지표는 이중 안전망이다.
+
+**지금 (2026-12-16)**: KAN-381에서 ALB를 걷어 내 `ai-unhealthy`가 정본이다. Maximum은 그대로 둔다 - 1대 고정이어도 instance refresh 동안은 2대다.
 
 #### AMI 갱신은 월 1회, staging 먼저 (KAN-246)
 
@@ -573,7 +623,7 @@ CPU는 Fargate 0.5 vCPU에 버스트가 없다는 점 때문이다. t3.small은 
 끌어 썼지만 여기서는 항상 정확히 0.5라 평균이 지속적으로 높으면 요청이 느려지는
 중이자 태스크 크기 상향 신호다 (오토스케일링 KAN-168은 CPU가 아니라 요청 수로
 늘린다). 5분 연속을 요구해 기동 직후 JIT 스파이크와 스모크 한 바퀴로는 서지 않는다.
-메모리는 힙이 태스크 2 GB의 75%라 그 위는 네이티브 영역까지 차오른 상태이고, 힙이 마르면
+메모리는 힙이 태스크 2 GB의 75%라(KAN-381부터는 1 GB의 60%) 그 위는 네이티브 영역까지 차오른 상태이고, 힙이 마르면
 `ExitOnOutOfMemoryError`로 태스크가 죽어 `no-healthy-target`이 사후에 잡는다. 이 경보는
 그 전에 "차오르고 있다"를 알린다. 둘 다 결측(태스크 0개)은 정상으로 센다. 그것은
 `no-healthy-target` 몫이다.

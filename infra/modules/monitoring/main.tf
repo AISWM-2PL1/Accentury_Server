@@ -11,10 +11,10 @@
 #   선택 (KAN-134 "선택" 항목, 2026-08-28 두 환경 모두 포함으로 확정)
 #     rds-free-storage  RDS 여유 스토리지 하한
 #   backend Fargate 서비스 (KAN-165, EC2 크레딧 경보 ec2-cpu-surplus의 자리)
-#     backend-cpu-high  서비스 CPU 평균이 지속적으로 높다 - 0.5 vCPU는 버스트가 없어 크기 상향 신호
+#     backend-cpu-high  서비스 CPU 평균이 지속적으로 높다 - 0.25 vCPU는 버스트가 없어 크기 상향 신호
 #     backend-mem-high  서비스 메모리 평균이 높다 - JVM OOM(ExitOnOutOfMemoryError로 태스크 사망) 전 조기 신호
 #   AI 전용 호스트 (KAN-36)
-#     ai-unhealthy      AI 호스트의 health 프로브 실패 (호스트 타이머가 올리는 커스텀 지표)
+#     ai-unhealthy      AI 호스트의 health 프로브 실패 (호스트 타이머가 올리는 커스텀 지표, KAN-381부터 AI 상태 경보의 정본)
 #     ai-circuit-open   backend의 AI 회로가 열렸다 (backend가 Micrometer로 올리는 커스텀 지표)
 #     ai-disk-high      AI 호스트 루트 볼륨 사용률 (B단계, 실모델 이미지 7GB x 2 공존 - 호스트 타이머 지표)
 #     ai-mem-high       AI 호스트 메모리 사용률, 호스트 대비 (컨테이너 상한 3GiB 직전 신호 - 호스트 타이머 지표)
@@ -66,8 +66,8 @@ locals {
 # 컨테이너가 죽어도 인스턴스가 등록된 채 unhealthy로 남아 그 지표가 1이 됐지만, Fargate 태스크는 죽는 순간
 # ECS가 대상 그룹에서 등록 해제해 UnHealthyHostCount가 0에 머문다 - 헬스체크만 실패하는 태스크도 ECS가
 # 곧 교체해 unhealthy 구간이 1분 안팎이라 "2회 연속"에 못 미친다. 사용자 관점의 장애는 "받아 줄 healthy
-# 대상이 없다"이고, 그것은 대상이 교체 중이든 등록 해제됐든 HealthyHostCount 0으로 나타난다. 오토스케일링
-# (KAN-168) 뒤에는 "여럿 중 하나가 죽었다"는 이 경보에 안 잡히지만 그것은 부분 장애라 ECS가 알아서 교체한다.
+# 대상이 없다"이고, 그것은 대상이 교체 중이든 등록 해제됐든 HealthyHostCount 0으로 나타난다. 태스크는 1개
+# 고정이라 (KAN-381) 그 하나가 죽으면 곧 이 경보다.
 #
 # 1분 x 2회 + CloudWatch 평가 지연으로 약 3분 안에 메일이 나간다 (티켓 AC "수 분 내"). 태스크 교체(이미지
 # pull + JVM 기동 + healthy)가 2분에서 3분이라 교체 한 번은 경보 직전에 끝나거나 한 번 울리고 OK가 따라온다.
@@ -191,15 +191,15 @@ resource "aws_cloudwatch_metric_alarm" "rds_free_storage" {
 # 버스트 계열이 아니라 크레딧 지표 자체가 없어 옮길 곳이 없다. 그 자리에 ECS 서비스의 표준 지표 둘을 둔다 -
 # 둘 다 Container Insights 없이 AWS/ECS 네임스페이스에 서비스 단위 평균으로 나온다.
 #
-# CPU: Fargate 0.5 vCPU는 버스트가 없다. t3.small은 순간 2 vCPU까지 끌어 썼지만 여기서는 항상 정확히 0.5라,
-# 평균이 지속적으로 높으면 요청이 느려지고 있다는 뜻이자 크기(태스크 cpu) 상향 신호다. 오토스케일링(KAN-168)은
-# CPU가 아니라 요청 수로 늘리므로 이 경보와 겹치지 않는다. 5분 연속을 요구해 기동 직후 JVM JIT 스파이크와
-# 스모크 한 바퀴로는 서지 않는다.
+# CPU: Fargate는 버스트가 없다. t3.small은 순간 2 vCPU까지 끌어 썼지만 여기서는 항상 정확히 태스크 크기(0.25 vCPU,
+# KAN-381)라, 평균이 지속적으로 높으면 요청이 느려지고 있다는 뜻이자 크기(태스크 cpu) 상향 신호다. 태스크 수는
+# 1개 고정이라 (KAN-381) 크기 말고는 늘릴 길이 없다. 5분 연속을 요구해 기동 직후 JVM JIT 스파이크와 스모크 한
+# 바퀴로는 서지 않는다 - 0.25 vCPU에서는 기동 자체가 약 3분 CPU 100%라, 기동이 5분을 넘기면 한 번 울 수 있다.
 #
 # treat_missing_data = "notBreaching": 태스크가 하나도 없으면 지표가 끊기는데 그것은 no-healthy-target이 잡는다.
 resource "aws_cloudwatch_metric_alarm" "backend_cpu_high" {
   alarm_name        = "${local.name}-backend-cpu-high"
-  alarm_description = "accentury ${var.env}: backend 서비스 CPU 평균이 ${var.backend_cpu_evaluation_periods}분 연속 ${var.backend_cpu_threshold}%를 넘었습니다. Fargate 0.5 vCPU는 버스트가 없습니다 - 태스크 크기 상향 또는 오토스케일링(KAN-168)을 검토하세요. (KAN-165)"
+  alarm_description = "accentury ${var.env}: backend 서비스 CPU 평균이 ${var.backend_cpu_evaluation_periods}분 연속 ${var.backend_cpu_threshold}%를 넘었습니다. Fargate 태스크는 버스트가 없습니다 - 태스크 크기 상향을 검토하세요. (KAN-165, KAN-381)"
 
   namespace   = "AWS/ECS"
   metric_name = "CPUUtilization"
@@ -221,7 +221,7 @@ resource "aws_cloudwatch_metric_alarm" "backend_cpu_high" {
   tags = { Name = "${local.name}-backend-cpu-high" }
 }
 
-# 메모리: JVM 힙은 태스크 2 GB의 75%(1.5 GB)이고 힙이 마르면 ExitOnOutOfMemoryError로 즉시 죽어 ECS가 태스크를
+# 메모리: JVM 힙 상한은 태스크 1 GB의 60%(약 614 MB, KAN-381 - 그 전 2 GB에서는 75%)이고 힙이 마르면 ExitOnOutOfMemoryError로 즉시 죽어 ECS가 태스크를
 # 교체한다 (backend/Dockerfile). 그 사망은 no-healthy-target으로 사후에 알지만, 이 경보는 그 전에 "차오르고
 # 있다"를 알린다 - 메모리 누수와 크기 부족을 재기동 반복 전에 잡는다. 3분 연속이면 GC 뒤에도 안 내려가는 상태다.
 resource "aws_cloudwatch_metric_alarm" "backend_memory_high" {
@@ -248,49 +248,17 @@ resource "aws_cloudwatch_metric_alarm" "backend_memory_high" {
   tags = { Name = "${local.name}-backend-mem-high" }
 }
 
-# ---- AI 호스트 경보 0: 대상 그룹에 healthy 대상 없음 (KAN-201) ----
-
-# AI 호스트가 내부 ALB 뒤로 가면서(KAN-201) backend의 관점과 같은 신호가 생겼다 - "받아 줄 healthy AI가
-# 없다". 대상 그룹 상태 검사는 준비 상태 게이트(/internal/v0/health, 워밍업 전 503)를 보므로 모델이 적재된
-# 대상만 센다. 아래 ai-unhealthy(호스트 타이머 지표)보다 이쪽이 정본이다 - 같은 조건을 ALB가 직접 판정한다.
-# 오토스케일링으로 늘어난 대상 중 하나가 죽은 것은 여기 안 잡히지만 ASG가 교체한다 (no-healthy-target과 같다).
-#
-# treat_missing_data = "breaching": 등록된 대상이 하나도 없으면 지표가 끊기는데 그것도 장애다 (ASG가 인스턴스를
-# 못 띄움). 대가로 apply 직후와 1대 교체 직후 몇 분은 한 번 운다 - OK 알림이 따라온다.
-resource "aws_cloudwatch_metric_alarm" "ai_no_healthy_host" {
-  alarm_name        = "${local.name}-ai-alb-no-healthy-host"
-  alarm_description = "accentury ${var.env}: AI 대상 그룹에 healthy 대상이 없습니다. ai 컨테이너 준비 상태(STARTING), ASG 인스턴스, 인스턴스 교체 진행을 확인하세요. (KAN-201)"
-
-  namespace   = "AWS/ApplicationELB"
-  metric_name = "HealthyHostCount"
-  dimensions = {
-    TargetGroup  = var.ai_target_group_arn_suffix
-    LoadBalancer = var.ai_alb_arn_suffix
-  }
-
-  statistic           = "Minimum"
-  period              = 60
-  evaluation_periods  = var.ai_unhealthy_evaluation_periods
-  comparison_operator = "LessThanThreshold"
-  threshold           = 1
-  treat_missing_data  = "breaching"
-
-  alarm_actions = local.alarm_actions
-  ok_actions    = local.alarm_actions
-
-  tags = { Name = "${local.name}-ai-alb-no-healthy-host" }
-}
-
 # ---- AI 호스트 경보 1: health 프로브 실패 (KAN-36) ----
 
 # 호스트의 systemd 타이머(ai-host 모듈 ai-health-metric.sh)가 1분마다 /internal/v0/health를 찔러
 # Healthy 0|1을 올린다 (네임스페이스 accentury/ai, 차원 env). 워밍업 중(503 STARTING)도 0이다.
-# 내부 ALB(KAN-201) 이후 정본은 위 ai-alb-no-healthy-host이고, 이 경보는 ALB나 대상 그룹 자체가
-# 사라진 경우까지 덮는 이중 안전망이다.
+# AI 상태 경보의 정본이다 (KAN-381). KAN-201부터 KAN-381 전까지는 내부 ALB 대상 그룹의 healthy 대상 경보
+# (ai-alb-no-healthy-host)가 정본이었고 이것은 이중 안전망이었다. 같은 타이머가 같은 기준(3회 연속)으로 ASG에
+# Unhealthy를 알려 인스턴스를 교체하므로, 이 경보가 울리면 교체가 진행 중이거나 교체로도 못 고치는 상태다.
 #
 # 통계는 Maximum이다 (KAN-201) - 인스턴스가 여럿이면 전부 같은 차원(env)으로 올라와 한 지표로 섞인다.
-# Minimum이면 오토스케일링으로 새로 뜬 인스턴스가 워밍업 동안 올리는 0이 3분 연속 잡혀 확대할 때마다
-# 운다. Maximum < 1은 "어느 인스턴스도 healthy가 아니다"라 KAN-36의 1대 시절과 같은 뜻이다.
+# 1대 고정(KAN-381)이어도 instance refresh 동안은 2대다 - Minimum이면 새 인스턴스가 모델을 올리는 동안 보내는 0이
+# 3분 연속 잡혀 교체할 때마다 운다. Maximum < 1은 "어느 인스턴스도 healthy가 아니다"라 KAN-36의 1대 시절과 같은 뜻이다.
 #
 # treat_missing_data = "breaching": 지표가 끊겼다는 것은 타이머가 도는 호스트 자체가 없거나
 # (ASG 교체 중, 스택 철거) 지표를 못 올리는 상태라 그것도 장애로 센다. 대가로 apply 직후와
@@ -323,7 +291,7 @@ resource "aws_cloudwatch_metric_alarm" "ai_unhealthy" {
 # 0 닫힘 / 1 반열림 / 2 열림)를 1분마다 올린다 (AnalysisDispatchConfig, application-deploy.yml).
 # 레지스트리는 게이지 이름에 .value를 붙여 내보낸다. 회로가 열리면 업로드가 전부 503이므로
 # ai-unhealthy보다 사용자에게 가까운 신호다 - AI가 떠 있어도 추론만 죽은 장애(계약 위반,
-# 타임아웃 연속)는 이 경보만 잡는다. 태스크가 여럿이면(KAN-168) 회로는 태스크별이라 이 지표는
+# 타임아웃 연속)는 이 경보만 잡는다. 회로는 태스크별이라, 태스크가 둘인 순간(롤링 배포)에는 이 지표가
 # 그중 최대값이다 - 하나라도 열리면 경보다.
 #
 # 임계값은 2(열림)다. 반열림(1)은 health가 UP이라 "다음 업로드 1건으로 시험한다"는 대기 상태이고,
@@ -437,10 +405,10 @@ resource "aws_cloudwatch_metric_alarm" "ai_memory_high" {
 # 원본 음성이 호스트에 남는다 - 즉시 파기(NFR-PR-03, §5.5) 위반이라 사람이 봐야 한다.
 #
 # 임계치가 20인 이유: 이 지표는 <b>처리 중인 파일도 센다</b>(스윕은 보존 기간 안의 파일을 잔존으로
-# 집계한다). AI가 동시에 받는 호출은 backend 태스크당 워커 3개(dispatch-concurrency, KAN-272) x
-# 태스크 최대 3개(KAN-168)라 구조적으로 9를 넘지 못하므로(전부 한 호스트에 몰려도 9다), 20이면 정상 부하가
-# 닿지 않으면서 "안 지워지고 쌓인다"는 신호에는 걸린다. 롤링 배포 중 태스크가 6개로 겹친 순간의 이론상 최대는
-# 18이다. 그 9라는 상한이 바뀌면(워커 수, 오토스케일링 상한) 여기도 함께 본다.
+# 집계한다). AI가 동시에 받는 호출은 backend 태스크당 워커 3개(dispatch-concurrency, KAN-272)다. 태스크는 1개
+# 고정이라(KAN-381) 평소 3, 롤링 배포로 2개가 겹친 순간에도 6을 넘지 못한다. 20이면 정상 부하가 닿지 않으면서
+# "안 지워지고 쌓인다"는 신호에는 걸린다 (KAN-168의 태스크 최대 3개 시절에도 18까지라 이 값이었다). 워커 수나
+# 태스크 수가 바뀌면 여기도 함께 본다.
 #
 # 정확한 고장 신호는 잔존 시간(tempOldestAge)이다 - 보존 기간 30분을 넘긴 파일은 삭제가 실패한
 # 것뿐이다. 다만 티켓 AC가 "잔존 파일 수 임계치"라 경보는 건수로 걸고, 잔존 시간은 경보가 울렸을 때

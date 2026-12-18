@@ -45,7 +45,7 @@ class CloudWatchMetricsConfig {
     /**
      * CloudWatch로 내보내는 미터 허용 목록 (KAN-371). 키는 미터 이름이고, 값은 그 이름 안에서 내보낼 태그 조건이다.
      * <p>
-     * 경보와 오토스케일링(infra/modules/monitoring, infra/modules/ai-host)이 읽는 미터만 둔다. 2026-12-02 prod에서
+     * 경보(infra/modules/monitoring)가 읽는 미터만 둔다. 2026-12-02 prod에서
      * backend가 올리던 지표 71개 중 경보가 읽는 것은 11개뿐이었다. 여기 없는 미터도 코드는 그대로 세지만 CloudWatch로는
      * 올라가지 않는다. 경보를 새로 걸면 그 미터를 여기 먼저 더한다 - {@code CloudWatchMetricsConfigTest}가 Terraform
      * 경보가 읽는 지표가 모두 이 목록을 통과하는지 본다.
@@ -53,7 +53,7 @@ class CloudWatchMetricsConfig {
     static final Map<String, Predicate<Meter.Id>> EXPORTED = Map.of(
             // ai-circuit-open
             ServiceMetrics.AI_CIRCUIT_STATE, id -> true,
-            // ai-scale-out, ai-scale-in (ai-host 모듈), analysis-backlog-high
+            // analysis-backlog-high (ai-host 모듈의 확대와 축소 경보는 KAN-381에서 없어졌다)
             ServiceMetrics.ANALYSIS_PROCESSING, id -> true,
             // analysis-timeouts-high (stuck과 lost의 합)
             ServiceMetrics.ANALYSIS_TIMEOUTS, id -> true,
@@ -61,10 +61,8 @@ class CloudWatchMetricsConfig {
             ServiceMetrics.ANALYSIS_JUDGED, tagIs("reason", "unscorable"),
             // translation-quota-exhausted. ok와 error는 읽는 경보가 없다.
             ServiceMetrics.TRANSLATION_LLM_CALLS, tagIs("outcome", "rate_limited"),
-            // result-wait-high는 백분위 게이지(HistogramGauges가 이름 뒤에 .percentile을 붙인다)만 읽는다. 그래도 Timer를
-            // 남기는 것은 그 게이지가 Timer의 스냅샷을 읽기 때문이다. 배포에서는 이 레지스트리가 유일한 레지스트리라 Timer를
-            // 막으면 noop Timer가 되고, 백분위 게이지가 아예 생기지 않는다.
-            ServiceMetrics.RESULT_WAIT, id -> true,
+            // result-wait-high는 백분위 게이지(HistogramGauges가 이름 뒤에 .percentile을 붙인다)만 읽는다. 게이지가 읽는
+            // Timer는 내보내지 않는 전용 레지스트리에 있어 이 레지스트리에 오지 않는다 (ResultWaitMetrics, KAN-381).
             ServiceMetrics.RESULT_WAIT + ".percentile", id -> true);
 
     /**

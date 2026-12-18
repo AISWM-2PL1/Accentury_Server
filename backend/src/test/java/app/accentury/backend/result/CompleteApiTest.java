@@ -6,10 +6,8 @@ import app.accentury.backend.analysis.AnalysisJobRepository;
 import app.accentury.backend.analysis.AnalysisJobStatus;
 import app.accentury.backend.analysis.AnalysisJobTransitions;
 import app.accentury.backend.common.AccenturyProperties;
-import app.accentury.backend.observability.ServiceMetrics;
 import app.accentury.backend.session.TestSession;
 import app.accentury.backend.session.TestSessionRepository;
-import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -77,7 +75,7 @@ class CompleteApiTest extends IntegrationTest {
     private AccenturyProperties properties;
 
     @Autowired
-    private MeterRegistry meterRegistry;
+    private ResultWaitMetrics resultWaitMetrics;
 
     // === 완료와 결과 확정 (§3.6, AC - 재시도 중복 생성 없음) ===
 
@@ -431,7 +429,7 @@ class CompleteApiTest extends IntegrationTest {
     // === 헬퍼 ===
 
     private Timer resultWait() {
-        return meterRegistry.get(ServiceMetrics.RESULT_WAIT).timer();
+        return resultWaitMetrics.timer();
     }
 
     private record SessionHandle(String id, String token) {

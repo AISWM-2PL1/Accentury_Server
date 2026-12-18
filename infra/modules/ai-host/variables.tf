@@ -15,7 +15,7 @@ variable "subnet_ids" {
 
 variable "security_group_id" {
   type        = string
-  description = "ai-sg (backend-sg만 8000, SSH 없음. KAN-121, KAN-36, KAN-165)."
+  description = "ai-sg (backend-sg만 8000, SSH 없음. KAN-121, KAN-36, KAN-165, KAN-381)."
 }
 
 variable "ami_id" {
@@ -73,106 +73,33 @@ variable "metric_namespace" {
 
 variable "private_zone_id" {
   type        = string
-  description = "내부 ALB의 alias A 레코드를 만들 프라이빗 호스팅 영역 (network 모듈 private_zone_id, KAN-36, KAN-201)."
+  description = "backend가 AI를 부르는 이름이 있는 프라이빗 호스팅 영역 (network 모듈 private_zone_id, KAN-36). 호스트가 이 영역의 그 이름 하나만 UPSERT할 수 있다 (KAN-381, IAM RegisterAiRecord)."
 }
 
 variable "dns_name" {
   type        = string
-  description = "그 레코드 이름 - backend의 ai-base-url 호스트 (network 모듈 ai_dns_name, KAN-36). KAN-201부터 인스턴스 IP가 아니라 ALB alias다."
-}
-
-variable "vpc_id" {
-  type        = string
-  description = "대상 그룹이 속할 VPC (network 모듈 vpc_id, KAN-201)."
-}
-
-variable "alb_security_group_id" {
-  type        = string
-  description = "내부 ALB의 SG (network 모듈 ai_alb_sg_id, KAN-201) - backend-sg만 8000 인바운드, ai-sg로만 8000 아웃바운드."
-}
-
-variable "min_size" {
-  type        = number
-  description = "ASG 최소 대수이자 초기 desired (KAN-201). 평시 1대 - 스케일링 정책이 밀릴 때만 늘리고 15분 한산하면 여기까지 줄인다."
-  default     = 1
+  description = "backend의 ai-base-url 호스트 이름 (network 모듈 ai_dns_name, KAN-36). 레코드는 Terraform이 아니라 준비된 인스턴스가 자기 사설 IP로 UPSERT한다 (KAN-381, ai-health-metric.sh)."
 
   validation {
-    condition     = var.min_size >= 1
-    error_message = "min_size는 1 이상이어야 합니다 - 0이면 AI가 아예 없어 backend 회로가 열린 채 머뭅니다."
-  }
-}
-
-variable "max_size" {
-  type        = number
-  description = "ASG 최대 대수 (KAN-201). 두 환경 tfvars 3. 계정의 On-Demand Standard vCPU 쿼터 256(2026-09-11 실측)에서 c7i.large(2 vCPU)는 두 환경 합산 128대까지 가능하므로 이 값은 비용 상한이지 쿼터 한계가 아니다. min_size 이상이어야 한다."
-  default     = 1
-
-  validation {
-    condition     = var.max_size >= 1
-    error_message = "max_size는 1 이상이어야 합니다."
+    condition     = !endswith(var.dns_name, ".")
+    error_message = "dns_name은 끝에 점이 없어야 합니다 - Route 53 IAM 조건 키(ChangeResourceRecordSetsNormalizedRecordNames)가 끝 점 없는 이름과 비교합니다."
   }
 }
 
 variable "health_check_grace_period" {
   type        = number
-  description = "ASG가 새 인스턴스의 대상 그룹 상태 검사 결과를 무시하는 시간(초, KAN-201). 첫 부팅(docker 설치 + 이미지 약 6GB pull + 모델 적재, 실측 3분 22초. 사전 적재 AMI를 넣으면 EBS 지연 로딩으로 최대 5분 34초)을 덮어야 한다 - 짧으면 워밍업 중인 새 인스턴스를 종료해 교체가 무한히 돈다. 파이프라인의 원격 healthy 대기(600초)와 pull 시간을 더한 값이고, staging 실측(2026-09-11, docs/wiki/infra-history.md의 KAN-201 항목)으로 확정한다."
-  default     = 900
-}
-
-variable "alb_idle_timeout" {
-  type        = number
-  description = "내부 ALB 유휴 타임아웃(초, KAN-201). backend 읽기 타임아웃(config 모듈 analysis_ai_timeout 85초)보다 길어야 한다 - 짧으면 긴 추론을 ALB가 먼저 504로 끊고 backend가 재전송해 같은 오디오를 얹는다."
-  default     = 90
-
-  validation {
-    condition     = var.alb_idle_timeout > 85
-    error_message = "alb_idle_timeout은 backend의 ai-timeout(85초)보다 길어야 합니다."
-  }
-}
-
-variable "deregistration_delay" {
-  type        = number
-  description = "대상이 빠진 뒤 진행 중 요청을 마무리할 시간(초, KAN-201). AI 상한(ai_analysis_timeout_seconds 75초)보다 길어야 축소나 교체로 빠지는 인스턴스의 진행 중 추론이 끝난다."
-  default     = 90
-}
-
-variable "scaling_metric_namespace" {
-  type        = string
-  description = "스케일링 기준 지표(accentury.analysis.processing.value)가 있는 CloudWatch 네임스페이스 - backend 것(accentury/backend)이다 (KAN-201)."
-}
-
-variable "scale_out_threshold" {
-  type        = number
-  description = "진행 중 분석이 이 건수 이상인 분이 1번 나오면 +1 (KAN-201. 판정은 KAN-272에서 2분 연속에서 1분으로 줄였다). backend의 폴링 혼잡 임계치(congestion-threshold)와 같은 값 - 서버가 폴링 간격을 올려 압력을 빼는 것과 같은 지점에서 처리량도 늘린다. AI 1대가 분당 약 11건을 처리해 10건은 대기열 1분 안쪽이다 (KAN-326)."
-  default     = 10
-}
-
-variable "scale_in_threshold" {
-  type        = number
-  description = "진행 중 분석이 이 건수 이하로 15분 연속이면 -1 (KAN-201). 1은 거의 빈 상태다 - 2대 이상이 동시에 바쁜 상태(2 이상)에서는 줄이지 않는다."
-  default     = 1
-}
-
-variable "scale_out_warmup" {
-  type        = number
-  description = "확대 뒤 새 인스턴스가 지표에 기여한다고 보기까지의 시간(초, KAN-201) - 그동안 같은 경보로 또 늘리지 않는다. prod 실측 부팅(시작에서 대상 그룹 healthy까지) 약 3분에 경보 해제 지연 1~2분을 더한 값이다 (KAN-281, 2026-10-13 - 그 전 600초는 2번째가 이미 일하는데도 3번째를 약 7분 더 막았다). 180초 이하면 경보가 풀리기 전에 워밍업이 끝나 쓸데없이 한 대가 더 켜진다. 사전 적재 AMI(KAN-285)는 부팅이 2분 50초~5분 34초로 불규칙해 쓰지 않으므로 값은 그대로다."
+  description = "ASG가 InService가 된 인스턴스의 상태 검사(EC2)와 호스트가 알린 Unhealthy를 무시하는 시간(초, KAN-381). 시작 수명 주기 훅이 있으면 유예는 InService부터 세고(AWS 문서), 인스턴스는 준비된 뒤에야 InService가 되므로 첫 부팅을 덮을 필요가 없다 - 예전 값 900초(ALB 시절, 첫 부팅 실측 3분 22초를 덮는 값)를 줄인다. 0이 아니라 300인 이유는 훅 없이 뜨는 경우(ASG를 처음 만드는 apply)에도 EC2 상태 검사가 자리 잡을 시간을 남기기 위해서다."
   default     = 300
 }
 
-variable "peak_schedule" {
-  type = object({
-    min_size  = number # 피크 동안의 최소 대수. 시작 예약은 희망 대수도 이 값으로 둔다.
-    start     = string # 피크 시작 cron (time_zone 기준), 예 "0 20 * * *"
-    end       = string # 피크 끝 cron (time_zone 기준), 예 "0 0 * * *" - 최소 대수만 min_size 변수로 되돌린다.
-    time_zone = string # IANA 시간대, 예 "Asia/Seoul"
-    end_time  = string # 두 예약이 멈추는 UTC 시각 "YYYY-MM-DDThh:mm:ssZ" - 마지막 끝 예약 실행 뒤로 둔다.
-  })
-  description = "저녁 피크 예약 (KAN-363). null(기본)이면 예약이 없다. 시작 때 최소와 희망 대수를 min_size로 올리고, 끝날 때 최소 대수만 되돌려 축소 경보(15분 한산)가 줄이게 둔다 - 분석 중인 인스턴스를 바로 끊지 않는다. end_time이 지나면 AWS가 예약을 지우므로 그 뒤에는 이 값을 null로 되돌려야 plan이 No changes다."
-  default     = null
+variable "launch_ready_timeout" {
+  type        = number
+  description = "새 인스턴스가 시작 수명 주기 훅을 완료해야 하는 시간(초, KAN-381). 넘기면 ABANDON으로 그 인스턴스만 버린다 - refresh 중이면 옛 인스턴스가 그대로 남는다. 첫 부팅 실측 3분 22초(docker 설치 + 이미지 pull + 모델 적재, KAN-246)에 accentury-up.sh의 재시도(약 4분)와 health 타이머 주기(1분)를 더하고 여유를 둔 값이다. 사전 적재 AMI(KAN-285)는 최대 5분 34초였다."
+  default     = 900
 
   validation {
-    condition     = var.peak_schedule == null || try(var.peak_schedule.min_size >= 1, false)
-    error_message = "peak_schedule.min_size는 1 이상이어야 합니다."
+    condition     = var.launch_ready_timeout >= 600 && var.launch_ready_timeout <= 7200
+    error_message = "launch_ready_timeout은 600초(첫 부팅 + 재시도) 이상 7200초(AWS 상한) 이하여야 합니다."
   }
 }
 

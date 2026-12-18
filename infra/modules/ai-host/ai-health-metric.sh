@@ -1,11 +1,31 @@
 #!/bin/bash
-# ai 상태 지표 -> CloudWatch 커스텀 지표 (KAN-36 health와 호스트 디스크와 메모리, KAN-38 임시파일 잔존, KAN-204 단계별 지연).
-# systemd 타이머가 1분마다 부른다.
+# ai 상태 지표 -> CloudWatch 커스텀 지표 (KAN-36 health와 호스트 디스크와 메모리, KAN-38 임시파일 잔존, KAN-204 단계별 지연)
+# + 이름 등록과 자기 ASG에 상태 보고 (KAN-381). systemd 타이머가 1분마다 부른다.
 #
-# AI 호스트는 ALB 뒤가 아니라 대상 그룹 health가 없다. 그래서 호스트가 스스로 /internal/v0/health를
-# 찔러 Healthy 0|1을 올리고, monitoring 모듈의 ai-unhealthy 경보가 3분 연속 0(또는 결측)에 선다.
-# 워밍업 중(503 STARTING)도 0이다 - backend도 그 상태를 살아 있는 것으로 보지 않는다.
+# 호스트가 스스로 /internal/v0/health를 찔러 Healthy 0|1을 올리고, monitoring 모듈의 ai-unhealthy 경보가 3분 연속
+# 0(또는 결측)에 선다. 워밍업 중(503 STARTING)도 0이다 - backend도 그 상태를 살아 있는 것으로 보지 않는다.
 # 토큰 없이 두드린다 - health는 인증 예외다 (ai/app/auth.py).
+#
+# 같은 결과로 두 가지를 더 한다 (KAN-381, 내부 ALB를 걷어 낸 자리). 상태 파일은 /run/accentury(tmpfs, root 전용)에 둔다 -
+# 재부팅하면 처음부터 다시 한다.
+#   1. 이름 등록: health 200을 처음 보면 backend가 부르는 이름(AI_DNS_NAME)을 자기 사설 IP로 UPSERT하고, 성공하면 ASG의
+#      시작 수명 주기 훅(LAUNCH_HOOK_NAME)을 CONTINUE로 완료한다. 새 인스턴스는 그때 InService가 되고, instance refresh는
+#      그 뒤에야 옛 인스턴스를 종료한다. 순서가 핵심이다 - 레코드보다 훅을 먼저 완료하면 refresh가 아직 호출을 받지 않는
+#      인스턴스를 준비된 것으로 보고, health를 보기 전에 레코드를 바꾸면 모델을 올리는 중인 인스턴스로 호출이 간다.
+#      이름은 자기가 훅에서 기다리는 새 인스턴스(Pending:Wait)이거나 ASG에 살아 있는 인스턴스가 자기뿐일 때만 쓴다 - refresh
+#      워밍업 중에 재부팅한 옛 인스턴스가 이름을 도로 가져가지 않게 한다.
+#   2. 이름 되찾기: 등록한 뒤에도 매 회차 이름이 자기 IP를 가리키는지 본다. 다른 IP인데 ASG에 살아 있는 인스턴스가 자기뿐이면
+#      다시 UPSERT한다. 이름을 넘겨받은 새 인스턴스가 버려지거나(훅 제한 시간, 취소하거나 되돌린 refresh) 먼저 종료되면 이름이
+#      죽은 IP에 남는데, 남은 인스턴스가 1분 안에 되찾는다. 함께 살아 있는 동안에는 손대지 않는다 (refresh 워밍업).
+#   3. 고장 보고: 등록한 뒤 health 실패가 3회 연속이면(ai-unhealthy 경보와 같은 기준) SetInstanceHealth로 Unhealthy를
+#      알려 ASG가 교체하게 한다 - 대상 그룹 상태 검사가 하던 일이다. docker health가 starting이면(배포 reload 뒤의 모델
+#      적재, 컨테이너 재기동) 세지 않고 연속 횟수도 0으로 되돌린다 - 실패한 배포와 롤백이 겹쳐도 옛 컨테이너가 내려가는 순간들이
+#      3회로 쌓이지 않게 한다. 배포는 reload 동안 ASG의 ReplaceUnhealthy를 멈추는데, 그사이 찍힌 Unhealthy는 재개하자마자
+#      교체된다 (AWS 문서). 그래서 Unhealthy를 보낸 뒤 health가 돌아오면 Healthy로 되돌리고, 배포의 원격 스크립트는 재개 전에
+#      이 스크립트를 한 번 더 돌린다 (deploy.yml). ASG는 유예(health_check_grace_period) 안에 온 Unhealthy를 무시하므로 실패가
+#      이어지는 동안 매 회차 다시 보낸다.
+# 이 타이머가 돌지 못하는 호스트(userland 정지)는 스스로 알리지 못해 교체되지 않는다 - ai-unhealthy 경보(결측은 장애)가 사람에게
+# 알린다 (docs/ops/ai-host.md).
 #
 # 여기에 임시 디렉터리 잔존 파일 수를 더한다 (KAN-38). AI는 BE와 달리 추론 라이브러리가 파형 파일을
 # 읽으므로 오디오가 디스크를 한 번 거치고(ai/app/tempstore.py), 그 파일을 지우는 세 겹 중 마지막이
@@ -23,7 +43,23 @@ set -uo pipefail
 
 AI_ENV_FILE=/run/accentury/ai.env
 
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8000/internal/v0/health || echo 000)
+# 이름 등록과 상태 보고의 상태 파일 (KAN-381). accentury-up.sh가 같은 디렉터리를 root 전용으로 만든다 - 첫 부팅에서는
+# 이 타이머가 먼저 돌 수 있어 여기서도 만든다.
+STATE_DIR=/run/accentury
+REGISTERED="$STATE_DIR/ai-registered"
+LAUNCH_DONE="$STATE_DIR/launch-hook-done"
+FAILURES="$STATE_DIR/health-failures"
+REPORTED_UNHEALTHY="$STATE_DIR/reported-unhealthy"
+# 이 횟수만큼 연속으로 실패하면 Unhealthy를 알린다 - ai-unhealthy 경보(3분 연속)와 같은 기준이다.
+UNHEALTHY_AFTER=3
+# 레코드 TTL(초). backend(JDK)가 이름을 30초 캐시하므로 그보다 짧으면 된다.
+RECORD_TTL=10
+umask 077
+mkdir -p "$STATE_DIR"
+
+# 연결이 안 되면 curl이 000을 찍고 0이 아닌 값으로 끝난다 - 그 값을 그대로 쓴다 (|| echo 000이면 000000이 된다).
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1:8000/internal/v0/health)
+code=${code:-000}
 value=0
 if [ "$code" = 200 ]; then
   value=1
@@ -73,10 +109,12 @@ ask() {
   curl -s --max-time 3 -H "X-Accentury-Internal-Token: $token" "http://127.0.0.1:8000$1" || true
 }
 
-# 단계별 소요 시간 지표(StageDuration)는 기본으로 올리지 않는다 (2026-12 비용 절감, KAN-372). 계열이 8개라
+# 단계별 소요 시간 지표(StageDuration)는 기본으로 올리지 않는다 (2026-12 비용 절감, KAN-372). 계열이 17개라
 # 커스텀 지표 요금(계열당 월 0.30달러)의 가장 큰 몫이었고, 같은 값이 요청 종료 로그의 stages=에도 남아
 # 필요할 때 Logs Insights로 p50과 p95를 낼 수 있다. 재야 할 때는 호스트에 아래 표시 파일을 만들면 다음
-# 회차부터 올라간다(끌 때는 지운다). 꺼 둔 동안 앱은 계열마다 표본을 150개까지만 들고 있다 (ai/app/stages.py).
+# 회차부터 올라간다(끌 때는 지운다). 표본은 꺼 둔 동안에도 매 회차 읽어서 버린다 (KAN-381, KAN-373 리뷰) -
+# 읽지 않으면 앱이 계열마다 표본을 150개까지 쌓아 두었다가(ai/app/stages.py), 켜는 순간 그것이 현재 분으로
+# 한꺼번에 올라가 첫 분의 p50과 p95가 틀어진다.
 STAGE_METRICS_FLAG=/etc/accentury/stage-metrics.on
 
 temp_metrics=""
@@ -86,8 +124,9 @@ if [ -n "$token" ]; then
   # 추론 단계별 소요 시간 표본 (KAN-204). **읽으면 비워진다** - 아래 put-metric-data가 실패하면
   # 그 회차의 표본은 사라진다. 지표는 최선 노력이고, 재시도 큐를 두면 CloudWatch가 오래 막힌
   # 동안 추론 프로세스가 그 대가를 메모리로 치른다 (ai/app/stages.py).
-  if [ -e "$STAGE_METRICS_FLAG" ]; then
-    stage_samples=$(ask /internal/v0/metrics/stages)
+  stage_samples=$(ask /internal/v0/metrics/stages)
+  if [ ! -e "$STAGE_METRICS_FLAG" ]; then
+    stage_samples=""
   fi
 fi
 
@@ -138,4 +177,172 @@ aws cloudwatch put-metric-data \
   --metric-data $metric_data \
   || echo "CloudWatch put-metric-data 실패 (health=$code) - 다음 회차에 재시도" >&2
 
-echo "ai health=$code -> Healthy=$value, rootDisk=${root_disk_used:-미확인}%, mem=${mem_used:-미확인}%, tempFiles=${temp_files:-미확인}, tempOldestAge=${temp_oldest_age:-미확인}, tempScanFailures=${temp_scan_failures:-미확인}, stageSeries=$stage_series ($METRIC_NAMESPACE env=$ACCENTURY_ENV)"
+# ---- 이름 등록과 상태 보고 (KAN-381) ----
+
+# IMDSv2로 메타데이터 한 항목을 읽는다. 컨테이너는 IMDS에 닿지 못한다 (시작 템플릿의 hop limit 1) - 호스트만 읽는다.
+# -f가 없으면 IMDS의 4xx/5xx 본문이 종료 코드 0과 함께 값으로 잡힌다 (accentury-up.sh의 read_identity와 같은 이유).
+imds() {
+  local imds_token
+  imds_token=$(curl -fsS --max-time 2 -X PUT "http://169.254.169.254/latest/api/token" \
+    -H "X-aws-ec2-metadata-token-ttl-seconds: 60") || return 1
+  curl -fsS --max-time 2 -H "X-aws-ec2-metadata-token: $imds_token" "http://169.254.169.254/latest/meta-data/$1"
+}
+
+instance_id() {
+  local id
+  id=$(imds instance-id) || return 1
+  [[ "$id" =~ ^i-[0-9a-f]+$ ]] || return 1
+  printf '%s' "$id"
+}
+
+# backend가 부르는 이름을 자기 사설 IP로 바꾼다. alias(예전 내부 ALB)였어도 UPSERT 한 번으로 일반 A 레코드가 된다
+# (2026-12-16 시험 영역에서 확인). IAM은 이 영역의 이 이름, A 타입, UPSERT만 허용한다 (main.tf RegisterAiRecord).
+# 자기 사설 IP (IMDS). 형태까지 본다 - 그대로 Route 53 요청 JSON에 들어간다.
+private_ip() {
+  local ip
+  ip=$(imds local-ipv4) || return 1
+  [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || return 1
+  printf '%s' "$ip"
+}
+
+# 자기 ASG를 본다: "<내 수명 주기 상태> <나 말고 살아 있는 인스턴스 수>"를 낸다. 살아 있다 = 종료나 분리 중이 아닌 것.
+# DescribeAutoScalingGroups는 리소스 수준 제한이 없는 읽기 API다 (main.tf ReadOwnAsgState).
+asg_view() {
+  local me="$1" out
+  if ! out=$(aws autoscaling describe-auto-scaling-groups --region "$AWS_REGION" --auto-scaling-group-names "$ASG_NAME" \
+      --query 'AutoScalingGroups[0].Instances[].[InstanceId,LifecycleState]' --output text 2>&1); then
+    echo "ASG 조회 실패 - 다음 회차에 재시도: $out" >&2
+    return 1
+  fi
+  awk -v me="$me" '
+    $1 == me { mine = $2; next }
+    NF >= 2 && $2 !~ /^(Terminating|Terminated|Detaching|Detached)/ { others++ }
+    END { printf "%s %d\n", (mine == "" ? "unknown" : mine), others }' <<<"$out"
+}
+
+# backend가 부르는 이름을 이 IP로 바꾼다. alias(예전 내부 ALB)였어도 UPSERT 한 번으로 일반 A 레코드가 된다
+# (2026-12-16 시험 영역에서 확인). IAM은 이 영역의 이 이름, A 타입, UPSERT만 허용한다 (main.tf RegisterAiRecord).
+register_record() {
+  local ip="$1" out
+  if out=$(aws route53 change-resource-record-sets --region "$AWS_REGION" --hosted-zone-id "$PRIVATE_ZONE_ID" \
+      --change-batch "{\"Comment\":\"accentury ai host self-register (KAN-381)\",\"Changes\":[{\"Action\":\"UPSERT\",\"ResourceRecordSet\":{\"Name\":\"$AI_DNS_NAME\",\"Type\":\"A\",\"TTL\":$RECORD_TTL,\"ResourceRecords\":[{\"Value\":\"$ip\"}]}}]}" \
+      --query 'ChangeInfo.Id' --output text 2>&1); then
+    printf '%s %s\n' "$ip" "$out" > "$REGISTERED"
+    echo "이름 등록: $AI_DNS_NAME -> $ip ($out)"
+    return 0
+  fi
+  echo "이름 등록 실패 - 다음 회차에 재시도: $out" >&2
+  return 1
+}
+
+# 시작 수명 주기 훅을 완료한다. "No active Lifecycle Action"(대기 중인 작업 없음)은 완료로 친다 - 훅보다 먼저 뜬 인스턴스
+# (ASG를 처음 만든 apply), 재부팅한 인스턴스, 이미 완료한 경우다. 그 밖의 실패(이름 오설정, 권한, 스로틀)는 다음 회차에 다시
+# 하고, 끝내 못 하면 훅 제한 시간이 이 인스턴스를 버린다 - 그러면 남은 인스턴스가 이름을 되찾는다 (위 2).
+complete_launch() {
+  local id out
+  id=$(instance_id) || { echo "수명 주기 완료 보류: 인스턴스 ID 조회 실패" >&2; return 1; }
+  if out=$(aws autoscaling complete-lifecycle-action --region "$AWS_REGION" \
+      --auto-scaling-group-name "$ASG_NAME" --lifecycle-hook-name "$LAUNCH_HOOK_NAME" \
+      --instance-id "$id" --lifecycle-action-result CONTINUE 2>&1); then
+    : > "$LAUNCH_DONE"
+    echo "시작 수명 주기 훅 완료 ($LAUNCH_HOOK_NAME, $id)"
+    return 0
+  fi
+  if grep -q "No active Lifecycle Action" <<<"$out"; then
+    : > "$LAUNCH_DONE"
+    echo "시작 수명 주기 훅: 대기 중인 작업 없음 - 넘어간다 ($out)"
+    return 0
+  fi
+  echo "시작 수명 주기 훅 완료 실패 - 다음 회차에 재시도: $out" >&2
+  return 1
+}
+
+# 자기 인스턴스의 상태를 ASG에 알린다 ($1 = Healthy | Unhealthy). 유예를 존중하는 기본 동작을 그대로 쓴다.
+report_health() {
+  local id out
+  id=$(instance_id) || { echo "상태 보고 보류: 인스턴스 ID 조회 실패" >&2; return 1; }
+  if out=$(aws autoscaling set-instance-health --region "$AWS_REGION" --instance-id "$id" --health-status "$1" 2>&1); then
+    echo "ASG에 $1 보고 ($id)"
+    return 0
+  fi
+  echo "ASG에 $1 보고 실패 - 다음 회차에 재시도: $out" >&2
+  return 1
+}
+
+# docker가 보는 ai 컨테이너 상태: starting(기동 뒤 start_period 안), healthy, unhealthy, missing(도는 컨테이너 없음).
+container_health() {
+  local cid
+  cid=$(docker ps -q --filter label=com.docker.compose.service=ai 2>/dev/null | head -n1)
+  if [ -z "$cid" ]; then
+    echo missing
+    return
+  fi
+  docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$cid" 2>/dev/null || echo missing
+}
+
+failures=$(cat "$FAILURES" 2>/dev/null || echo 0)
+[[ "$failures" =~ ^[0-9]+$ ]] || failures=0
+health_note=""
+if [ "$value" = 1 ]; then
+  failures=0
+  if ip=$(private_ip) && id=$(instance_id); then
+    if [ ! -e "$REGISTERED" ]; then
+      # 처음 준비됐다. 이름은 훅에서 기다리는 새 인스턴스이거나 혼자 살아 있을 때만 쓴다 (머리 주석 1). ASG 조회가 실패하면
+      # 다음 회차에 다시 본다 - 끝내 못 보면 새 인스턴스는 훅 제한 시간에 버려지고 옛 인스턴스가 그대로 호출을 받는다.
+      if view=$(asg_view "$id"); then
+        read -r my_state others <<<"$view"
+        if [ "$my_state" = Pending:Wait ] || [ "$others" = 0 ]; then
+          register_record "$ip" || true
+        else
+          # 다른 인스턴스가 이름을 갖고 있다 (refresh 워밍업 중에 재부팅한 옛 인스턴스, 훅이 없던 교체). 등록한 것으로 치고
+          # 되찾기에 맡긴다 - 혼자 남으면 그때 이름을 가져온다.
+          printf '%s skipped\n' "$ip" > "$REGISTERED"
+          health_note="다른 인스턴스 ${others}대가 살아 있어 이름을 쓰지 않음 ($my_state)"
+        fi
+      fi
+    else
+      # 이름 되찾기 (머리 주석 2). 이름을 못 풀면(리졸버 일시 장애) 아무것도 하지 않는다.
+      current=$(getent ahostsv4 "$AI_DNS_NAME" 2>/dev/null | awk 'NR == 1 {print $1}')
+      if [ -n "$current" ] && [ "$current" != "$ip" ] && view=$(asg_view "$id"); then
+        read -r my_state others <<<"$view"
+        if [ "$my_state" = InService ] && [ "$others" = 0 ]; then
+          echo "이름이 다른 IP($current)를 가리키는데 살아 있는 인스턴스가 이 하나뿐이다 - 되찾는다"
+          register_record "$ip" || true
+        fi
+      fi
+    fi
+  else
+    echo "IMDS 조회 실패 - 이름 등록과 되찾기를 다음 회차로 미룬다" >&2
+  fi
+  if [ -e "$REGISTERED" ] && [ ! -e "$LAUNCH_DONE" ]; then
+    complete_launch || true
+  fi
+  if [ -e "$REPORTED_UNHEALTHY" ] && report_health Healthy; then
+    rm -f "$REPORTED_UNHEALTHY"
+  fi
+elif [ ! -e "$REGISTERED" ]; then
+  # 아직 호출을 받은 적이 없는 인스턴스다 (첫 부팅의 이미지 pull과 모델 적재). 끝내 준비되지 않으면 시작 수명 주기 훅의
+  # 제한 시간이 그 인스턴스를 버린다 - 여기서 따로 알리지 않는다.
+  health_note="이름 등록 전이라 세지 않음"
+else
+  container=$(container_health)
+  if [ "$container" = starting ]; then
+    # 컨테이너가 막 (다시) 떴다 - 배포 reload나 재기동이다. 앞서 옛 컨테이너가 내려가며 센 실패도 지운다 (머리 주석 3).
+    failures=0
+    health_note="docker starting(모델 적재 중)이라 세지 않고 연속 횟수를 0으로"
+  else
+    failures=$((failures + 1))
+    health_note="연속 실패 ${failures}회 (docker $container)"
+    if [ "$failures" -ge "$UNHEALTHY_AFTER" ] && report_health Unhealthy; then
+      : > "$REPORTED_UNHEALTHY"
+    fi
+  fi
+fi
+echo "$failures" > "$FAILURES"
+
+registered=no
+if [ -e "$REGISTERED" ]; then
+  registered=yes
+fi
+
+echo "ai health=$code -> Healthy=$value, registered=$registered${health_note:+ ($health_note)}, rootDisk=${root_disk_used:-미확인}%, mem=${mem_used:-미확인}%, tempFiles=${temp_files:-미확인}, tempOldestAge=${temp_oldest_age:-미확인}, tempScanFailures=${temp_scan_failures:-미확인}, stageSeries=$stage_series ($METRIC_NAMESPACE env=$ACCENTURY_ENV)"
