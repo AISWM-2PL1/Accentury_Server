@@ -41,7 +41,7 @@ dependencies {
 	// (KAN-365). wrapper 4.4.0이 빌드된 2.46.10과는 같은 2.46 안의 패치 차이다. 플러그인은 동기 클라이언트만
 	// 쓰므로 비동기용 netty 클라이언트는 이미지에서 뺀다 (PR 리뷰).
 	implementation platform('software.amazon.awssdk:bom:2.46.21')
-	// staging 전용 학습 데이터 S3 (KAN-201, training 패키지). 동기 클라이언트(아래 apache-client)만 쓰므로
+	// 음성 저장과 번역 기록 S3 (KAN-201, KAN-266, KAN-269, training과 translation 패키지). 동기 클라이언트(아래 apache-client)만 쓰므로
 	// secretsmanager와 같이 netty를 뺀다 - netty는 cloudwatch 줄이 이미 runtimeOnly로 넣는다. 버킷 설정이
 	// 없으면 클라이언트 빈 자체가 안 생긴다.
 	implementation('software.amazon.awssdk:s3') {

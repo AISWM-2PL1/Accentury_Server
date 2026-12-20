@@ -12,7 +12,6 @@ infra/privacy/privacy.html    각 환경의 웹 S3 버킷 루트에 privacy.html
 | 환경 | URL |
 | --- | --- |
 | prod | `https://accentury.app/privacy.html` |
-| staging | `https://<staging 도메인>/privacy.html` (도메인은 `infra/envs/staging/terraform.tfvars`) |
 
 스토어 등록 정보(Play, App Store)와 앱 내 링크, 출시 검증이 참조하는 주소는 prod 쪽이다. **이 주소는 바뀌지 않는다.** 본문이 바뀌어도 URL은 그대로다.
 
@@ -32,20 +31,15 @@ AC도 그대로다. 확장자 없는 URL이 꼭 필요해지면 `/.well-known/`�
 ## 게시
 
 ```bash
-scripts/publish-privacy.sh staging
 scripts/publish-privacy.sh prod
 ```
 
 S3에 올리고 CloudFront를 무효화한 뒤 도메인으로 실제 응답을 받아 상태, content-type, 내용까지
 대조한다. 멱등이라 몇 번 돌려도 된다.
 
-**환경별 본문.** 파일은 하나이고, `<!-- staging-only:begin -->`와 `<!-- staging-only:end -->`
-두 줄 사이는 staging에만 올라간다. prod에는 스크립트가 두 줄과 그 사이를 잘라낸 본문을 올린다. **지금 이 블록은
-비어 있다.** 음성 저장은 두 환경 공통의 선택 동의라 두 환경의 게시 본문은 같다(계약 테스트가 대조한다).
-자르는 경로는 다음에 환경별 문구가 생길 때를 위해 남겨 둔다.
-블록을 다시 채우면 그 테스트를 함께 고친다. 표식은 각자 한 줄을 통째로
-차지해야 한다. 올라갈 본문은 AWS 없이 `scripts/publish-privacy.sh --render <env>`로 볼 수 있고, 계약 테스트가
-같은 경로로 prod 본문을 검사한다.
+**게시 본문.** 파일은 하나이고 스크립트가 원본을 그대로 올린다. 올라갈 본문은 AWS 없이
+`scripts/publish-privacy.sh --render prod`로 볼 수 있고, 계약 테스트(`privacy.test.mjs`)가 같은 경로로
+게시 본문을 검사한다.
 
 **웹 배포와 무관하게 이 파일만 갈아 끼울 수 있다.** 웹 배포 워크플로(Accentury_App `.github/workflows/web-deploy.yml`)는 `aws s3 sync`를
 `--delete` 없이 쓰고 웹 배포 역할(`accentury-{env}-github-web-deploy`)에는 `s3:DeleteObject` 자체가 없어서
@@ -84,7 +78,7 @@ S3에 올리고 CloudFront를 무효화한 뒤 도메인으로 실제 응답을 
 
 ### prod 게시
 
-prod에 게시된 방침 버전은 `2026-10-20`이다. staging은 언제든 그대로 게시해도 된다.
+prod에 게시된 방침 버전은 `2026-10-20`이다.
 본문을 고쳐 prod에 다시 올릴 때는 아래를 맞춘다. 게이트를 하나씩 닫아 온 기록은
 [`docs/wiki/infra-history.md`](../../docs/wiki/infra-history.md)에 있다.
 

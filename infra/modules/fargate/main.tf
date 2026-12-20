@@ -173,8 +173,8 @@ data "aws_iam_policy_document" "task" {
     }
   }
 
-  # 음성 전용 버킷에 음성 WAV와 메타 JSON을 쓴다 (KAN-201, S3TrainingSampleStore). 버킷은 두 환경이 함께 쓰므로
-  # (KAN-269) 자기 환경 접두사 아래의 객체로만 연다 - staging 태스크는 prod/ 아래에 쓰지 못한다. PutObject만이다 -
+  # 음성 전용 버킷에 음성 WAV와 메타 JSON을 쓴다 (KAN-201, S3TrainingSampleStore). 버킷은 계정에 하나라
+  # (KAN-269) 자기 환경 접두사 아래의 객체로만 연다 - 다른 환경의 태스크는 prod/ 아래에 쓰지 못한다. PutObject만이다 -
   # 되읽기(Get), 나열(List), 삭제(Delete)가 없어 이 태스크가 뚫려도 모인 음성을 꺼내거나 지우지 못한다. 버킷 ARN이
   # null인 환경에는 이 문장 자체가 없다.
   dynamic "statement" {
@@ -189,7 +189,7 @@ data "aws_iam_policy_document" "task" {
 
   # 번역 기록 버킷에 요청마다 JSON 객체 하나를 쓴다 (KAN-266, S3TranslationRecordStore). backend가 쓰는 키는
   # translations/ 아래뿐이라 거기로만 연다. PutObject만이다 - 이 태스크가 뚫려도 모인 기록을 읽거나 지우지 못한다.
-  # 버킷 ARN이 null인 환경(staging)에는 이 문장 자체가 없다.
+  # 버킷 ARN이 null인 환경에는 이 문장 자체가 없다.
   dynamic "statement" {
     for_each = var.translation_record_bucket_arn == null ? [] : [var.translation_record_bucket_arn]
 

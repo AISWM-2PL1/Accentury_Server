@@ -1,4 +1,4 @@
-# 이 파일은 envs/staging과 envs/prod가 동일해야 한다. 환경 간 차이는
+# Terraform과 provider 버전 고정. 환경을 다시 늘리면 그 환경도 이 파일과 같게 둔다. 환경 간 차이는
 # terraform.tfvars와 backend.tf(state key)뿐이다 (KAN-140 AC).
 
 terraform {

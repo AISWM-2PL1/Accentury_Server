@@ -241,7 +241,7 @@ resource "aws_vpc_security_group_egress_rule" "ai_all_ipv6" {
 # ai-health-metric.sh - KAN-36도 그랬고, KAN-201부터 KAN-381 전까지는 내부 ALB의 alias였다). backend는 이름만 안다. 값의
 # 정본은 config 모듈의 ACCENTURY_ANALYSIS_AIBASEURL이다. Fargate 태스크는 awsvpc라 VPC의 기본
 # 리졸버를 쓰므로 이 영역이 그대로 풀린다 (KAN-165).
-# 영역 이름은 두 환경이 같다(accentury.internal). 프라이빗 영역은 연결된 VPC 안에서만
+# 영역 이름은 환경 공통이다(accentury.internal). 프라이빗 영역은 연결된 VPC 안에서만
 # 풀리고 VPC는 환경마다 다르므로 같은 이름이 충돌하지 않고, tfvars 차이도 늘지 않는다.
 # 검토한 대안: 고정 ENI 사전 생성(AZ에 묶여 ASG를 서브넷 1개로 제한), 내부 NLB(월 16달러
 # 이상, 2대 이상일 때 쓰기로 한 것). 프라이빗 영역은 월 0.5달러다.

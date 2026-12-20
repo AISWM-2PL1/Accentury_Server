@@ -9,7 +9,7 @@ data "aws_route53_zone" "this" {
 # 인증서 조회는 도메인 + 태그로 고정한다. domain은 주 도메인 이름만 비교하고 SAN은
 # 보지 않으며(2026-08-25 실측: domain = "*.accentury.app"은 empty result), data 소스가
 # SAN 목록을 내보내지도 않는다. 그래서 나중에 apex 전용 인증서가 하나 더 발급되면
-# most_recent가 그것을 잡아 staging.accentury.app이 인증서 불일치로 502가 난다.
+# most_recent가 그것을 잡아 하위 도메인이 인증서 불일치로 502가 난다.
 # 와일드카드 인증서 2장(us-east-1, 서울)에 accentury-role = wildcard 태그를 붙여 두고
 # (KAN-119, docs/ops/teardown.md "사전 요건") 그 태그로만 고른다. 태그가 없으면 plan이 empty result로
 # 시끄럽게 실패한다 - 조용한 502보다 낫다 (PR 리뷰 반영, 2026-08-25).
@@ -60,76 +60,16 @@ module "data" {
 
 # ---- 음성 저장 S3 (KAN-201, KAN-269) ----
 
-# 음성 저장(선택 동의)에 동의한 세션의 음성 WAV와 AI 원점수 메타 JSON은 두 환경이 함께 쓰는 음성 전용 버킷에
+# 음성 저장(선택 동의)에 동의한 세션의 음성 WAV와 AI 원점수 메타 JSON은 계정에 하나인 음성 전용 버킷에
 # 남는다 (KAN-269). 버킷은 bootstrap 스택이 만들고(bootstrap/voice.tf) 이 스택은 이름만 같은 규칙으로 조립한다 -
 # 버킷이 환경 스택 밖에 있어 환경을 부수거나 스위치를 꺼도 음성은 그대로다. 환경은 키 접두사(환경 이름)로 나뉘고,
-# 태스크 역할의 PutObject가 자기 접두사 아래로만 열린다 (fargate 모듈). 두 환경의 main.tf는 같아야 하므로(KAN-140)
+# 태스크 역할의 PutObject가 자기 접두사 아래로만 열린다 (fargate 모듈). main.tf는 환경 공통이어야 하므로(KAN-140)
 # 스위치는 tfvars의 training_bucket_enabled이고, 끄면 파라미터도 권한도 생기지 않는다.
 # 적용 순서: bootstrap이 먼저다 - 버킷이 없는 채로 이 스택만 적용하면 backend 저장이 NoSuchBucket으로 실패한다.
 data "aws_caller_identity" "current" {}
 
 locals {
   voice_bucket_name = "accentury-voice-${data.aws_caller_identity.current.account_id}"
-}
-
-# 옛 환경별 학습 버킷(accentury-<env>-training-<계정 ID>, KAN-201)을 지우지 않고 Terraform 관리에서만 뺀다.
-# 음성은 다시 만들 수 없는 데이터라 Terraform이 지워서는 안 된다. 이 버킷은 force_destroy = true로 만들어져 있어서
-# resource 블록을 그냥 지우면 다음 apply가 모인 음성째 버킷을 지운다. removed 블록의 destroy = false는 state에서만
-# 빼고 실제 버킷과 객체는 그대로 둔다 - plan에 "will no longer be managed"로 보여야 하고, "will be destroyed"로
-# 보이면 apply하지 않는다. 남은 옛 버킷을 옮길지 비울지는 사람이 정하고 사람이 한다.
-# count가 붙어 있던 리소스라 from에는 인덱스 없이 주소만 적는다 (인스턴스 전부가 대상). state에 인스턴스가 없는
-# 환경(prod)에서는 아무 일도 하지 않는다. 두 환경에 한 번씩 적용된 뒤에는 이 블록들을 지워도 된다.
-removed {
-  from = aws_s3_bucket.training
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_bucket_public_access_block.training
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_s3_bucket_server_side_encryption_configuration.training
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-# 옛 버킷의 읽기 제한(KAN-239의 버킷 정책과 학습 읽기 역할)도 지우지 않고 관리에서만 뺀다. 이 둘은 PR #21에서
-# 코드가 먼저 지워졌는데 staging에는 실물이 남아 있어, 그대로 apply하면 삭제되고 옛 버킷의 음성이 S3 읽기 권한을
-# 가진 모든 주체에게 열린다 (KAN-269 리뷰 P2). 버킷을 사람이 정리할 때까지 정책과 역할을 그대로 둔다.
-# 수명주기 만료 규칙(2026-12-31 자동 삭제)은 여기 없다 - 그 규칙은 지워져야 음성이 삭제되지 않으므로 apply가
-# 삭제하도록 둔다.
-removed {
-  from = aws_s3_bucket_policy.training
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_iam_role.training_reader
-
-  lifecycle {
-    destroy = false
-  }
-}
-
-removed {
-  from = aws_iam_role_policy.training_reader
-
-  lifecycle {
-    destroy = false
-  }
 }
 
 # backend, ai 컨테이너 환경 변수 (KAN-129, KAN-36). 값이 network, data 모듈 출력이라 여기서 조립한다.
@@ -197,7 +137,7 @@ module "edge" {
 }
 
 # backend - ECS Fargate 서비스 (KAN-165). 0.25 vCPU / 1 GB ARM64 온디맨드, 태스크 1개 고정 (KAN-381 - 그 전 0.5 vCPU / 2 GB
-# x86과 오토스케일링 1~3, KAN-168). 크기와 아키텍처는 두 환경이 같아야 하므로 tfvars가 아니라 모듈 기본값이다.
+# x86과 오토스케일링 1~3, KAN-168). 크기와 아키텍처는 환경 공통이어야 하므로 tfvars가 아니라 모듈 기본값이다.
 # 이미지 태그는 SSM IMAGE_TAG(파이프라인 소유)를 읽으므로 첫 apply 전에 그 파라미터가 있어야 한다 (docs/ops/teardown.md "사전 요건").
 module "fargate" {
   source = "../../modules/fargate"
@@ -241,8 +181,8 @@ module "ai_host" {
 }
 
 # AI 호스트 AMI 사전 적재 파이프라인 (KAN-285). EC2 Image Builder가 최신 AL2023에 docker, compose, 활성 accentury/ai
-# 이미지를 구워 AMI로 남긴다 - 첫 부팅 3분 22초 중 docker 설치와 pull 2분 33초를 없앤다. AMI는 두 환경이 함께 쓰므로
-# 파이프라인은 한 환경(prod, tfvars ai_ami_pipeline_enabled)만 갖는다. 구운 AMI ID는 두 환경 tfvars ai_ami_id에 손으로
+# 이미지를 구워 AMI로 남긴다 - 첫 부팅 3분 22초 중 docker 설치와 pull 2분 33초를 없앤다. AMI는 계정 자원이므로
+# 파이프라인은 한 환경(prod, tfvars ai_ami_pipeline_enabled)만 갖는다. 구운 AMI ID는 각 환경 tfvars ai_ami_id에 손으로
 # 적는다 (docs/ops/ai-host.md "사전 적재 AMI는 쓰지 않는다 (KAN-285)"). 빌드 인스턴스는 이 환경의 퍼블릭 서브넷에 뜬다 - 기본 VPC가 없다.
 module "ai_ami" {
   source = "../../modules/ai-ami"
@@ -254,13 +194,6 @@ module "ai_ami" {
   instance_type = var.ai_instance_type
   # 빌드가 {ssm_prefix}/IMAGE_TAG(이 환경의 활성 태그)를 읽어 그 이미지를 담는다.
   ssm_prefix = var.ssm_prefix
-}
-
-# KAN-36에서는 compute 모듈을 role = "ai"로 부른 module.ai_compute였다 (backend 역할 호출 module.compute는
-# KAN-165에서 Fargate 서비스로 대체돼 사라진다). 살아 있는 state에서 주소만 옮긴다.
-moved {
-  from = module.ai_compute
-  to   = module.ai_host
 }
 
 # 배포 파이프라인 역할 (KAN-127). GitHub Actions가 OIDC로 맡는다. 공급자는 bootstrap 소유.
@@ -305,7 +238,7 @@ module "monitoring" {
   slack_alarm_topic_arns = [module.slack_alerts.infra_alerts_topic_arn]
 }
 
-# 슬랙 알림 (KAN-273). #infra-alerts는 두 환경(AI 스케일 이벤트 + ai-disk-high), #daily-user는 voice_report_enabled인
+# 슬랙 알림 (KAN-273). #infra-alerts는 모든 환경(AI 스케일 이벤트 + ai-disk-high), #daily-user는 voice_report_enabled인
 # 환경만(음성 버킷 응시 현황 2시간 리포트). Chatbot 채널 설정은 slack_channel_configs_enabled인 환경(prod)만 us-east-2
 # provider로 만든다. GuardDuty 결과(KAN-310)는 slack_guardduty_findings_enabled인 환경(prod)만 규칙을 만들어
 # #infra-alerts 토픽에 넣고, 전달이 실패하면 이메일 토픽으로 경보한다.
@@ -333,8 +266,7 @@ module "slack_alerts" {
 
 # ---- 사투리 텍스트 번역 기록 S3 (KAN-266) ----
 
-# 사람들이 어떤 문장을 번역해 달라고 했는지 요청마다 JSON 객체 하나로 남긴다 (2026-10-08 결정). prod만이다 - staging은
-# 비용 때문에 버킷을 만들지 않는다. 두 환경의 main.tf는 같아야 하므로(KAN-140) 스위치는 tfvars의
+# 사람들이 어떤 문장을 번역해 달라고 했는지 요청마다 JSON 객체 하나로 남긴다 (2026-10-08 결정). 스위치는 tfvars의
 # translation_records_enabled다 (음성 버킷의 training_bucket_enabled와 같은 방식).
 #   - 객체 키는 translations/yyyy/MM/dd/<요청 ID>.json(KST)이고 본문에는 계정 ID 대신 대체 ID만 있다 (명세서 §3.18).
 #   - 버전 관리를 켜고 수명주기(만료) 규칙은 두지 않는다 (2026-10-08 결정 - 만료 없음). force_destroy도 없다.

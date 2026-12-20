@@ -151,7 +151,8 @@ test('목록 말고 다른 글과 글의 자산은 그대로 지나간다 (KAN-3
 // App Link 검증 파일 (KAN-32 4단계)
 // ---------------------------------------------------------------------------
 
-const ENVS = ['prod', 'staging'];
+// 검증 파일을 두는 환경. 지금은 prod 하나다.
+const ENVS = ['prod'];
 const RELEASE_FINGERPRINT =
   '48:C1:0D:86:23:E2:69:1A:37:5A:9B:03:82:2F:4F:84:6C:CC:01:69:25:E8:12:F6:CD:9D:94:8C:48:E3:FB:F2';
 const APP_ID = '559P9SYY57.com.accentury.app';
@@ -161,7 +162,7 @@ function readWellKnown(env, name) {
   return JSON.parse(readFileSync(path, 'utf8'));
 }
 
-test('두 환경의 검증 파일이 모두 JSON으로 파싱된다', () => {
+test('검증 파일이 모두 JSON으로 파싱된다', () => {
   // 확장자가 없는 AASA는 편집기가 JSON으로 봐 주지 않아 문법 오류가 눈에 안 띈다.
   // 깨진 채로 올라가도 200으로 서빙되므로, 여기서 막지 못하면 며칠 뒤에 드러난다.
   for (const env of ENVS) {
@@ -171,6 +172,7 @@ test('두 환경의 검증 파일이 모두 JSON으로 파싱된다', () => {
 });
 
 test('prod assetlinks는 릴리스 지문 하나만 든다', () => {
+  // 디버그 지문이 prod에 새어 들어가면 그 맥에서 서명한 아무 빌드나 운영 도메인 링크를 가져간다.
   const statements = readWellKnown('prod', 'assetlinks.json');
   assert.equal(statements.length, 1);
   const target = statements[0].target;
@@ -180,17 +182,7 @@ test('prod assetlinks는 릴리스 지문 하나만 든다', () => {
   assert.deepEqual(target.sha256_cert_fingerprints, [RELEASE_FINGERPRINT]);
 });
 
-test('staging assetlinks는 릴리스 + 디버그 지문 둘을 든다', () => {
-  // 디버그 지문은 팀이 릴리스 전에 실제 링크 탭 흐름을 밟아 보라고 staging에만 있다.
-  // prod에 새어 들어가면 그 맥에서 서명한 아무 빌드나 운영 도메인 링크를 가져간다.
-  const statements = readWellKnown('staging', 'assetlinks.json');
-  assert.equal(statements.length, 1);
-  const fingerprints = statements[0].target.sha256_cert_fingerprints;
-  assert.equal(fingerprints.length, 2);
-  assert.ok(fingerprints.includes(RELEASE_FINGERPRINT));
-});
-
-test('두 환경의 AASA가 같은 appID 하나만 든다', () => {
+test('AASA가 appID 하나만 든다', () => {
   for (const env of ENVS) {
     const details = readWellKnown(env, 'apple-app-site-association').applinks.details;
     assert.equal(details.length, 1);

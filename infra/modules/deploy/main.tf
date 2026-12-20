@@ -1,10 +1,10 @@
 # 배포 파이프라인용 IAM 역할 (KAN-127). GitHub Actions가 OIDC로 맡는다 - 장기 액세스 키 없음.
 #
-# 환경마다 역할이 따로 있고, 신뢰 정책의 sub 조건이 GitHub environment 이름(staging | prod)에
-# 묶인다. staging 워크플로가 받은 토큰으로는 prod 역할을 맡을 수 없다 (KAN-35 자격 증명 분리
+# 환경마다 역할이 따로 있고, 신뢰 정책의 sub 조건이 GitHub environment 이름(prod)에
+# 묶인다. 다른 environment의 워크플로가 받은 토큰으로는 prod 역할을 맡을 수 없다 (KAN-35 자격 증명 분리
 # AC의 CI 쪽 경계). 어느 브랜치가 그 environment로 배포할 수 있는지는 GitHub 저장소의
-# environment deployment branch policy가 정한다 (prod = Release, build = Dev. staging = Dev는
-# 2026-12까지, docs/ops/github.md "deployment branch policy"). 이미지 빌드 역할(아래 github-build,
+# environment deployment branch policy가 정한다 (prod = Release, build = Dev,
+# docs/ops/github.md "deployment branch policy"). 이미지 빌드 역할(아래 github-build,
 # KAN-376)은 환경이 아니라 빌드 전용 environment(build)에 묶인다.
 #
 # sub 형식은 repo:OWNER/REPO:environment:NAME이다. 워크플로 job이 `environment:`를 지정하면
@@ -229,7 +229,7 @@ data "aws_iam_policy_document" "image_deploy" {
   # 지난 실행의 잔존 리비전은 지운다(ListTaskDefinitions로 찾고 DeregisterTaskDefinition) - Terraform이 패밀리의
   # 최신 ACTIVE 리비전을 읽으므로(track_latest) 남기면 drift다. AWS 서비스 권한 레퍼런스 기준(2026-09-02 확인)
   # RegisterTaskDefinition만 task-definition 리소스 수준 권한을 지원해 이 환경 패밀리로 좁히고, Describe와
-  # Deregister와 List는 지원하지 않아 *다 - staging 역할이 prod 패밀리의 리비전을 deregister할 수 있는 표면이
+  # Deregister와 List는 지원하지 않아 *다 - 다른 환경의 배포 역할이 있다면 prod 패밀리의 리비전을 deregister할 수 있는 표면이
   # 남는데(등록은 못 함), 삭제가 아니라 INACTIVE 전환이고 도는 서비스에는 영향이 없어 수용한다. 서비스 둘은
   # 이 환경 서비스 ARN으로, 태스크 조회는 클러스터 조건으로 좁힌다.
   statement {
@@ -285,7 +285,7 @@ data "aws_iam_policy_document" "image_deploy" {
     resources = ["*"]
   }
 
-  # 태그 실재 확인(describe-images)과 pull. 두 환경 공통.
+  # 태그 실재 확인(describe-images)과 pull. 환경 공통.
   statement {
     sid = "EcrRead"
     actions = [

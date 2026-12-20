@@ -1,6 +1,6 @@
 variable "env" {
   type        = string
-  description = "환경 이름 (staging | prod)"
+  description = "환경 이름 (prod)"
 }
 
 variable "enforce" {

@@ -48,10 +48,10 @@ class S3TrainingSampleStoreTest {
         Put wav = s3.puts.get(0);
         Put json = s3.puts.get(1);
         assertEquals("training-bucket", wav.request().bucket());
-        assertEquals("staging/GYEONGNAM/gn-2026.09.2/s_1/v3/a_9.wav", wav.request().key());
+        assertEquals("prod/GYEONGNAM/gn-2026.09.2/s_1/v3/a_9.wav", wav.request().key());
         assertEquals("audio/wav", wav.request().contentType());
         assertArrayEquals(new byte[] {82, 73, 70, 70}, wav.body(), "업로드 받은 바이트 그대로다");
-        assertEquals("staging/GYEONGNAM/gn-2026.09.2/s_1/v3/a_9.json", json.request().key());
+        assertEquals("prod/GYEONGNAM/gn-2026.09.2/s_1/v3/a_9.json", json.request().key());
         assertEquals("application/json", json.request().contentType());
         assertEquals(1.0, registry.get("accentury.training.samples").tag("result", "saved").counter().count());
     }
@@ -97,7 +97,7 @@ class S3TrainingSampleStoreTest {
         assertEquals(1, s3.puts.size(), "라벨 전용 건에 WAV가 올라갔다");
         Put json = s3.puts.get(0);
         assertEquals("training-bucket", json.request().bucket());
-        assertEquals("staging/_no-audio/GYEONGNAM/gn-2026.09.2/s_1/v3/a_9.json", json.request().key());
+        assertEquals("prod/_no-audio/GYEONGNAM/gn-2026.09.2/s_1/v3/a_9.json", json.request().key());
         assertEquals("application/json", json.request().contentType());
         assertEquals(1.0, registry.get("accentury.training.samples").tag("result", "label_saved").counter().count());
         assertEquals(0.0, registry.get("accentury.training.samples").tag("result", "saved").counter().count());
@@ -227,7 +227,7 @@ class S3TrainingSampleStoreTest {
         assertFalse(meta.has("modelVersion"));
         assertFalse(meta.has("aiScoreVersion"));
         assertFalse(meta.has("scriptKey"), "더미 정의의 문항은 대본 키가 없다");
-        assertTrue(s3.puts.get(0).request().key().startsWith("staging/UNKNOWN/"));
+        assertTrue(s3.puts.get(0).request().key().startsWith("prod/UNKNOWN/"));
     }
 
     @Test
@@ -246,7 +246,7 @@ class S3TrainingSampleStoreTest {
     }
 
     private S3TrainingSampleStore store(S3Client s3) {
-        return new S3TrainingSampleStore(s3, "training-bucket", "staging", owners, consents, objectMapper,
+        return new S3TrainingSampleStore(s3, "training-bucket", "prod", owners, consents, objectMapper,
                 Clock.fixed(SAVED_AT, ZoneOffset.UTC), registry);
     }
 

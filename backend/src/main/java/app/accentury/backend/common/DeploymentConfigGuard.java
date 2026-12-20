@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
  * 반환하는 후처리기 자체는 할 일이 없다.
  * <p>
  * 검사 대상은 application-deploy.yml이 일부러 비워 둔 값과, 기본값이 없어 미설정이 곧 오동작인
- * 값이다. web-test-url은 main에 prod 도메인 기본값이 있어 더 위험하다 - staging이 값 없이 떠도
+ * 값이다. web-test-url은 main에 prod 도메인 기본값이 있어 더 위험하다 - prod가 아닌 환경이 값 없이 떠도
  * 겉보기에 멀쩡한 채 공유 카드가 prod로 연결된다. 그래서 deploy yml이 비우고 여기서 요구한다.
  * 자산 완결성은 {@code TierAssets}가, 토큰 길이는 {@code AdminAuth}가, 프록시 대역 형식은
  * {@code ClientIps}가 각자 기동 시 검증하므로 여기서는 "있는지"만 본다. 값 자체는 로그에 남기지
@@ -48,7 +48,7 @@ import java.util.regex.Pattern;
 class DeploymentConfigGuard {
 
     /**
-     * 배포 프로파일 이름. staging과 prod가 같은 이름을 쓴다 - 환경 차이는 SSM에서 오는 환경 변수
+     * 배포 프로파일 이름. 배포된 환경은 모두 같은 이름을 쓴다 - 환경 차이는 SSM에서 오는 환경 변수
      * 값뿐이어야 하고(KAN-140), 환경 이름을 프로파일로 쓰면 환경별 yml이 생길 여지가 남는다.
      */
     static final String PROFILE = "deploy";
@@ -147,7 +147,7 @@ class DeploymentConfigGuard {
             missing.add(WEB_TEST_URL.label());
         }
         // 등급 이미지 기준 URL (KAN-132) - web-test-url과 같은 이유로 비운다. main 기본값이 prod 도메인이라
-        // staging이 값 없이 뜨면 공유 카드 이미지가 prod 버킷을 가리킨다.
+        // prod가 아닌 환경이 값 없이 뜨면 공유 카드 이미지가 prod 버킷을 가리킨다.
         if (isBlank(binder, ASSET_BASE_URL.property())) {
             missing.add(ASSET_BASE_URL.label());
         }

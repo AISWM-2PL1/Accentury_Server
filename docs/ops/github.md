@@ -19,15 +19,16 @@
 | --- | --- | --- | --- | --- |
 | `prod` | 두 레포 | Server `accentury-prod-github-deploy`, App `accentury-prod-github-web-deploy` | Release | Server `deploy.yml`의 deploy job과 `e2e-smoke.yml`, App `web-deploy.yml`의 Release 배포 |
 | `build` | Server | `accentury-prod-github-build` (정책 `image-build`, ECR 읽기와 push만, KAN-376) | Dev | Server `deploy.yml`의 build job과 verify job |
-| `staging` | App | `accentury-staging-github-web-deploy` (옛 계정, 2026-12-13 삭제) | Dev | App `web-deploy.yml`의 Dev 배포. KAN-378에서 Release 전용으로 바꾸고 지운다 |
 
-빌드 역할의 environment는 Terraform `envs/prod`의 `github_build_environment`(`build`)와 같아야 한다. prod environment에 묶지 않은 것은 required reviewers 때문에 Dev 푸시마다 승인을 기다리게 되기 때문이다. Server 레포의 `staging` environment는 워크플로가 더 이상 쓰지 않아 KAN-379에서 지운다. 레포 분리(KAN-221)부터 2026-11-04까지는 역할 하나에 두 정책이 붙어 두 레포가 함께 맡았는데, 그러면 App 레포의 environment 토큰만으로 AI 호스트 root 셸과 ECS 배포까지 되어 신뢰 경계가 두 레포 중 약한 쪽으로 내려간다. 저장소는 `envs/*/variables.tf`의 `github_server_repository`, `github_app_repository`이고, environment와 변수는 두 레포에 각각 있다.
+environment는 Server에 `build`와 `prod`, App에 `prod`뿐이다. App의 Dev 병합은 웹을 테스트하고 빌드만 하므로 environment가 없다. staging environment는 App에서 2026-12-14(KAN-378), Server에서 KAN-379로 지웠다.
+
+빌드 역할의 environment는 Terraform `envs/prod`의 `github_build_environment`(`build`)와 같아야 한다. prod environment에 묶지 않은 것은 required reviewers 때문에 Dev 푸시마다 승인을 기다리게 되기 때문이다. 레포 분리(KAN-221)부터 2026-11-04까지는 역할 하나에 두 정책이 붙어 두 레포가 함께 맡았는데, 그러면 App 레포의 environment 토큰만으로 AI 호스트 root 셸과 ECS 배포까지 되어 신뢰 경계가 두 레포 중 약한 쪽으로 내려간다. 저장소는 `envs/*/variables.tf`의 `github_server_repository`, `github_app_repository`이고, environment와 변수는 두 레포에 각각 있다.
 
 각 역할의 신뢰 정책은 자기 레포의 이름만 있는 구형식과 숫자 ID가 붙는 불변 형식(`repo:AISWM-2PL1@295795156/Accentury_Server@1380964825:environment:{env}`) 둘을 허용한다. 두 레포는 불변 형식을 쓴다(2026-07-15 이후 생성 저장소 기본). 지금 ID는 Accentury_Server 1380964825, Accentury_App 1380964859다. 저장소를 옮기거나 다시 만들면 ID가 바뀌므로 `gh api repos/OWNER/REPO --jq '[.owner.id, .id]'`로 다시 받아 `envs/*/variables.tf`의 `github_server_repository`, `github_app_repository` 기본값을 맞춘다. 분리 전 레포 Accentury_Prototype(id 1308814203)은 아카이브라 어느 역할의 신뢰 정책에도 없다.
 
 ## deployment branch policy
 
-어느 브랜치가 어느 environment로 배포하는지는 deployment branch policy로 고정한다(prod = Release, build = Dev, App staging = Dev). 이것이 없으면 아무 브랜치의 워크플로가 environment를 지정해 역할을 맡을 수 있다. 빌드 역할도 ECR push와 verified 태그를 쥐고 있으므로 build를 Dev 하나로 묶는다.
+어느 브랜치가 어느 environment로 배포하는지는 deployment branch policy로 고정한다(prod = Release, build = Dev). 이것이 없으면 아무 브랜치의 워크플로가 environment를 지정해 역할을 맡을 수 있다. 빌드 역할도 ECR push와 verified 태그를 쥐고 있으므로 build를 Dev 하나로 묶는다.
 
 ```
 setup_env() {   # <레포> <environment> <브랜치>
@@ -60,14 +61,7 @@ prod의 승인 게이트는 GitHub environment `prod`의 **required reviewers**�
 | `CLOUDFRONT_DISTRIBUTION_ID` | `terraform output -raw cloudfront_distribution_id` | App `web-deploy.yml` |
 | `APP_DOMAIN` | `terraform output -raw domain` | E2E 스모크 대상(KAN-128). `deploy.yml`, `e2e-smoke.yml` |
 
-변수는 읽는 레포에 넣는다. `AWS_DEPLOY_ROLE_ARN`, `AWS_BUILD_ROLE_ARN`, `APP_DOMAIN`은 Server에, `AWS_WEB_DEPLOY_ROLE_ARN`, `WEB_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`는 App에 넣는다. 변수 이름을 나누기 전(KAN-306 이전) App 두 environment에 넣어 둔 `AWS_DEPLOY_ROLE_ARN`(값은 웹 배포 역할)과 `APP_DOMAIN`은 아직 남아 있다. App Release 브랜치의 `web-deploy.yml`이 승격 전까지 옛 이름 `AWS_DEPLOY_ROLE_ARN`을 읽으므로, App의 변수 이름 변경(App PR #63)이 Release까지 승격된 뒤에 두 environment에서 지운다. `APP_DOMAIN`은 App이 읽은 적이 없어 언제 지워도 된다.
-
-```
-for env in staging prod; do
-  gh variable delete AWS_DEPLOY_ROLE_ARN -e "$env" -R AISWM-2PL1/Accentury_App
-  gh variable delete APP_DOMAIN          -e "$env" -R AISWM-2PL1/Accentury_App
-done
-```
+변수는 읽는 레포에 넣는다. `AWS_DEPLOY_ROLE_ARN`, `AWS_BUILD_ROLE_ARN`, `APP_DOMAIN`은 Server에, `AWS_WEB_DEPLOY_ROLE_ARN`, `WEB_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`는 App에 넣는다. 변수 이름을 나누기 전(KAN-306 이전) App에 넣어 두었던 `AWS_DEPLOY_ROLE_ARN`(값은 웹 배포 역할)과 `APP_DOMAIN`은 App prod environment에 더 없다(2026-12-20 확인).
 
 아래 블록은 Server 클론의 `infra/envs/<env>`에서 돌리므로 `-R`을 빼면 gh가 현재 클론(Accentury_Server)에만 넣는다. 그래서 줄마다 `-R`을 명시한다.
 
@@ -97,7 +91,7 @@ gh api repos/AISWM-2PL1/Accentury_Server/rulesets/<id> --jq '.rules[] | select(.
 
 ### GA4 계측 변수 (KAN-33)
 
-`GA4_MEASUREMENT_ID`는 apply 출력이 아니라 Firebase 콘솔의 웹 데이터 스트림에서 나온다(`G-`로 시작). environment마다 **다른 스트림**을 둔다. 같은 ID를 쓰면 staging 확인 트래픽이 prod 집계에 섞인다. 비워 두면 그 환경의 번들은 계측 없이 빌드되고 배포는 그대로 된다.
+`GA4_MEASUREMENT_ID`는 apply 출력이 아니라 Firebase 콘솔의 웹 데이터 스트림에서 나온다(`G-`로 시작). 웹을 배포하는 environment는 prod 하나라 값도 prod에만 넣는다. 배포 environment를 더 만들면 그쪽에는 **다른 스트림**을 둔다. 같은 ID를 쓰면 확인 트래픽이 prod 집계에 섞인다. 비워 두면 번들은 계측 없이 빌드되고 배포는 그대로 된다.
 
 ```
 gh variable set GA4_MEASUREMENT_ID -R AISWM-2PL1/Accentury_App -e prod --body G-XXXXXXXXXX
@@ -107,7 +101,7 @@ gh variable set GA4_MEASUREMENT_ID -R AISWM-2PL1/Accentury_App -e prod --body G-
 
 `ADSENSE_CLIENT_ID`와 `ADSENSE_SLOT_ID`는 AdSense 콘솔에서 나온다. 앞쪽이 게시자 ID(`ca-pub-` + 숫자. 지금 발급되는 값은 16자리인데 App `web-deploy.yml`의 ads.txt 스텝은 자릿수를 고정하지 않고 `^ca-pub-[0-9]+$`로 숫자 여부만 본다, 리뷰 P1-4)이고, 뒤쪽이 광고 단위를 만들면 생기는 슬롯 ID다.
 
-**prod에만 둔다.** GA4처럼 집계가 섞여서가 아니라 승인 대상이 prod 하나이기 때문이다. AdSense는 심사를 통과한 사이트에만 광고를 내려주므로 staging에 값을 넣어도 빈 슬롯만 선다. 등록 시점도 그래서 늦다. 사이트 승인이 나고 광고 단위를 만든 **뒤에** 둘을 함께 넣는다. 하나만 넣은 환경은 아예 안 넣은 환경과 똑같이 광고 없는 번들이 된다(App 레포 `web/src/ads/adsense.ts`의 `adSenseIdsFromEnv`).
+**prod에만 둔다.** AdSense는 심사를 통과한 사이트에만 광고를 내려주고 승인 대상은 prod 도메인 하나라, 다른 도메인에 값을 넣어도 빈 슬롯만 선다. 등록 시점도 그래서 늦다. 사이트 승인이 나고 광고 단위를 만든 **뒤에** 둘을 함께 넣는다. 하나만 넣은 환경은 아예 안 넣은 환경과 똑같이 광고 없는 번들이 된다(App 레포 `web/src/ads/adsense.ts`의 `adSenseIdsFromEnv`).
 
 ```
 gh variable set ADSENSE_CLIENT_ID -R AISWM-2PL1/Accentury_App -e prod --body ca-pub-XXXXXXXXXXXXXXXX

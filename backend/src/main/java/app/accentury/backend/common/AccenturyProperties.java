@@ -29,7 +29,7 @@ import java.util.Map;
  * @param admin          운영자 전용 API(§6)의 공유 시크릿 (KAN-106, KAN-26)
  * @param share          카카오톡 공유 웹훅의 검증 키와 수신 기록 보존 기간 (KAN-164)
  * @param feedback       결과 화면 이용 후기의 요청 제한과 보존 기간 (KAN-211)
- * @param training       staging 전용 학습 데이터 S3 (KAN-201) - 버킷이 없으면 저장 코드가 호출되지 않는다.
+ * @param training       음성 전용 S3 저장 설정 (KAN-201, KAN-269) - 버킷이 없으면 저장 코드가 호출되지 않는다.
  * @param auth           앱 계정 인증 (KAN-223) - Access JWT, Refresh 회전, IdP 검증 설정
  * @param learning       단어 학습 API의 요청 제한 (KAN-265)
  * @param translation    사투리 텍스트 번역의 LLM 호출과 prod 번역 기록 버킷 (KAN-266)
@@ -296,7 +296,7 @@ public record AccenturyProperties(Session session,
      *                           {@code admin.token}이나 {@code kakao-admin-key}처럼 경로를 없애는 쪽이
      *                           아니다. 로컬과 테스트는 이 상태로 뜬다. 운영에서는 SSM SecureString
      *                           {@code ACCENTURY_FEEDBACK_SLACKWEBHOOKURL}이 넣는다 - 슬랙 콘솔이
-     *                           발급하는 값이라 Terraform은 자리만 만든다. 두 환경이 채널 하나를
+     *                           발급하는 값이라 Terraform은 자리만 만든다. 환경이 늘어도 채널 하나를
      *                           함께 쓰므로 값도 같고, 구분은 메시지 머리의 환경 라벨이 한다
      *                           ({@code FeedbackSlackNotifier}).
      */
@@ -306,7 +306,7 @@ public record AccenturyProperties(Session session,
     }
 
     /**
-     * 학습 음성 수집 (KAN-201, KAN-269, {@code training} 패키지). 두 환경이 음성 전용 버킷 하나를 접두로 나눠 쓰고,
+     * 학습 음성 수집 (KAN-201, KAN-269, {@code training} 패키지). 음성 전용 버킷은 계정에 하나이고 환경은 접두로 나뉘며,
      * 음성은 음성 저장에 선택 동의한 세션만 남긴다. 동의하지 않은 익명 세션은 음성 없이 라벨 JSON만 남긴다 (KAN-274).
      *
      * @param bucket         음성 WAV와 라벨 JSON을 넣을 S3 버킷 이름. <b>미설정이 기본값이고, 그러면 S3 클라이언트도
@@ -315,7 +315,7 @@ public record AccenturyProperties(Session session,
      *                       빈 문자열은 설정 실수로 보고 기동을 세운다 ({@code TrainingConfig}).
      * @param region         그 버킷의 리전. 비우면 SDK 기본 체인(태스크의 {@code AWS_REGION})이다 - 배포 프로파일은
      *                       CloudWatch 레지스트리와 같은 값을 명시한다 (application-deploy.yml).
-     * @param keyPrefix      객체 키의 환경 접두 ({@code staging} 또는 {@code prod}, 슬래시 없이). 버킷이 있으면 필수다 -
+     * @param keyPrefix      객체 키의 환경 접두 (예: {@code prod}, 슬래시 없이). 버킷이 있으면 필수다 -
      *                       태스크 역할이 자기 접두에만 쓸 수 있어, 없으면 저장이 전부 AccessDenied로 삼켜진다.
      *                       SSM {@code ACCENTURY_TRAINING_KEYPREFIX}가 넣는다. 없거나 형식이 틀리면 기동을 세운다.
      * @param consentVersion 게시 중인 음성 저장 동의 버전. 세션 생성(§3.1)과 계정 동의 등록의 요청 값이 이 값과
@@ -462,7 +462,7 @@ public record AccenturyProperties(Session session,
      * @param baseUrl      Gemini API 기준 주소. 테스트가 MockWebServer로 바꾸는 자리다.
      * @param timeout      Gemini 호출 전체 상한 - 재시도까지 이 안에서 끝난다 (2026-10-08 결정, 동기 응답).
      * @param recordBucket 번역 기록 버킷 이름 (2026-10-08 결정, prod만). <b>미설정이 기본값이고, 그러면 S3 클라이언트도 기록
-     *                     빈도 대체 ID도 만들어지지 않는다</b> - staging, 로컬, 테스트가 이 상태다. SSM
+     *                     빈도 대체 ID도 만들어지지 않는다</b> - 로컬과 테스트가 이 상태다. SSM
      *                     {@code ACCENTURY_TRANSLATION_RECORDBUCKET}이 prod에만 있다. 빈 문자열은 설정 실수로 보고 기동을 세운다.
      * @param region       그 버킷의 리전. 비우면 SDK 기본 체인이다 ({@link Training#region()}과 같다).
      * @param rateLimitPerMinute 계정당 분당 번역 요청 허용 횟수 (§2.5, KAN-322). Gemini 무료 등급 RPM 15가 프로젝트 전체 몫이라

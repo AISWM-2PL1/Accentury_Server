@@ -123,7 +123,7 @@ class TrainingConfig {
         String keyPrefix = properties.training().keyPrefix();
         if (keyPrefix == null || !KEY_PREFIX.matcher(keyPrefix).matches()) {
             throw new IllegalStateException("accentury.training.key-prefix가 없거나 형식이 틀렸다 - 버킷이 있으면 "
-                    + "환경 접두(staging 또는 prod, 슬래시 없이)가 필요하다 (SSM ACCENTURY_TRAINING_KEYPREFIX, KAN-269)");
+                    + "환경 접두(예: prod, 슬래시 없이)가 필요하다 (SSM ACCENTURY_TRAINING_KEYPREFIX, KAN-269)");
         }
         return keyPrefix;
     }

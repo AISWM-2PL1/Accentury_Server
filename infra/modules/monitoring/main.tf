@@ -162,7 +162,7 @@ resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
 # gp3 20GiB 고정에 자동 확장이 없다(KAN-122). 다 차면 인스턴스가 storage-full 상태로 멈추고
 # 복구는 스토리지 증설뿐이라 미리 알아야 한다.
 #
-# treat_missing_data = "missing": staging RDS는 미사용 기간에 중지할 수 있다(KAN-122).
+# treat_missing_data = "missing": RDS를 중지해 둔 동안에는 지표가 없다(KAN-122).
 # 중지된 인스턴스는 지표를 내지 않는데 그것을 장애로 셀 이유가 없다.
 resource "aws_cloudwatch_metric_alarm" "rds_free_storage" {
   alarm_name        = "${local.name}-rds-free-storage"

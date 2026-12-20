@@ -1,6 +1,6 @@
 variable "env" {
   type        = string
-  description = "환경 이름 (staging | prod)"
+  description = "환경 이름 (prod)"
 }
 
 variable "subnet_ids" {
@@ -20,7 +20,7 @@ variable "security_group_id" {
 
 variable "ssm_prefix" {
   type        = string
-  description = "이 환경의 SSM Parameter Store 경로 접두사 (/accentury/staging 등, KAN-129). IMAGE_TAG를 여기서 읽는다."
+  description = "이 환경의 SSM Parameter Store 경로 접두사 (/accentury/prod, KAN-129). IMAGE_TAG를 여기서 읽는다."
 
   validation {
     condition     = startswith(var.ssm_prefix, "/accentury/") && !endswith(var.ssm_prefix, "/")
@@ -129,7 +129,7 @@ variable "training_bucket_arn" {
 
 variable "training_key_prefix" {
   type        = string
-  description = "음성 버킷 안에서 이 환경이 쓰는 키 접두사 (KAN-269). 끝에 슬래시가 없는 환경 이름(staging, prod)이다. PutObject가 <버킷 ARN>/<이 값>/* 로만 열려 다른 환경의 접두사에는 쓰지 못한다. training_bucket_arn이 있으면 반드시 함께 넘긴다."
+  description = "음성 버킷 안에서 이 환경이 쓰는 키 접두사 (KAN-269). 끝에 슬래시가 없는 환경 이름(prod)이다. PutObject가 <버킷 ARN>/<이 값>/* 로만 열려 다른 환경의 접두사에는 쓰지 못한다. training_bucket_arn이 있으면 반드시 함께 넘긴다."
   default     = null
 
   validation {

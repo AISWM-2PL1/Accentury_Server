@@ -14,7 +14,7 @@
 #
 # 파일들(docker-compose.ai.yml, accentury-up.sh, egress 가드와 health 스크립트)은 부팅 자산 버킷에 두고
 # user_data가 첫 부팅에 /opt/accentury로 내려받으며(KAN-38, 아래 "부팅 자산 S3 버킷"), 환경별 값은 부팅마다
-# SSM Parameter Store에서 읽으므로 두 환경의 호스트 구성은 완전히 같다. 리소스 이름(역할 accentury-{env}-ai-ec2, 정책 ai-host-access, ASG accentury-{env}-ai)은
+# SSM Parameter Store에서 읽으므로 환경이 늘어도 호스트 구성은 완전히 같다. 리소스 이름(역할 accentury-{env}-ai-ec2, 정책 ai-host-access, ASG accentury-{env}-ai)은
 # KAN-36 그대로다 - 살아 있는 state에서 주소만 바뀌고(module.ai_compute -> module.ai_host, envs의 moved 블록)
 # 리소스는 교체되지 않는다. user_data(스크립트 정리)만 바뀌어 시작 템플릿 새 버전 + instance refresh가 한 번 돈다.
 
@@ -29,8 +29,8 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 locals {
-  # 이미지는 계정 공유 ECR(infra/bootstrap)에서 당긴다. staging과 prod가 같은 SHA 태그를
-  # 승격 모델로 나눠 쓴다 (KAN-128).
+  # 이미지는 계정 공유 ECR(infra/bootstrap)에서 당긴다. 러너 검증을 통과한 SHA 태그를
+  # 그대로 승격해 쓴다 (KAN-128, KAN-376).
   ecr_registry = "${data.aws_caller_identity.current.account_id}.dkr.ecr.${data.aws_region.current.region}.amazonaws.com"
 }
 

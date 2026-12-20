@@ -34,7 +34,7 @@ jobs:
               - 'infra/modules/edge/**'
               - 'infra/well-known/**'
               - 'infra/privacy/**'
-              # 환경별 본문을 자르는 규칙(--render)이 이 스크립트에 있고 privacy.test.mjs가 그것을 돌린다 (KAN-239).
+              # 게시 본문을 내보내는 경로(--render)가 이 스크립트에 있고 privacy.test.mjs가 그것을 돌린다 (KAN-239, KAN-379).
               - 'scripts/publish-privacy.sh'
               - '.github/workflows/test.yml'
             # 루트 compose 풀스택 스모크의 재료 (KAN-376). backend나 ai가 바뀐 PR은 위 두 필터로도 돈다.

@@ -1,7 +1,7 @@
-# 배포 프로파일 (KAN-129). staging과 prod가 같은 이름(deploy)으로 켠다 - SSM의
+# 배포 프로파일 (KAN-129). 배포된 환경은 모두 같은 이름(deploy)으로 켠다 - SSM의
 # SPRING_PROFILES_ACTIVE=deploy (infra/modules/config). 환경 차이는 SSM에서 오는 환경 변수뿐이고,
-# 이 파일은 "배포된 환경이면 언제나 같은" 값만 담는다. 프로파일 이름이 환경 이름(staging, prod)이
-# 아닌 이유: application-staging.yml 같은 환경별 파일이 생길 여지를 없애기 위해서다 - 환경 간
+# 이 파일은 "배포된 환경이면 언제나 같은" 값만 담는다. 프로파일 이름이 환경 이름(prod)이
+# 아닌 이유: application-prod.yml 같은 환경별 파일이 생길 여지를 없애기 위해서다 - 환경 간
 # 차이는 tfvars와 SSM 값으로만 열거돼야 한다 (KAN-140 AC).
 #
 # 여기서 비워 둔 값은 DeploymentConfigGuard가 기동 시 확인한다. 환경 변수가 빠졌을 때 main의
@@ -36,7 +36,7 @@ spring:
 accentury:
   result:
     # SSM ACCENTURY_RESULT_WEBTESTURL - https://<이 환경 도메인>/t?c=kko_share. main의 기본값은 prod 도메인이라
-    # staging이 SSM 값 없이 떠도 겉보기에 멀쩡한 채 공유 카드가 prod로 연결된다 (Codex P2). 비워 두고
+    # prod가 아닌 환경이 SSM 값 없이 떠도 겉보기에 멀쩡한 채 공유 카드가 prod로 연결된다 (Codex P2). 비워 두고
     # DeploymentConfigGuard가 요구한다.
     web-test-url: ""
     # SSM ACCENTURY_RESULT_ASSETBASEURL - https://<이 환경 도메인>/share (KAN-132). 등급 이미지는 이 아래
@@ -49,7 +49,7 @@ accentury:
   training:
     region: ap-northeast-2
   translation:
-    region: ap-northeast-2     # 번역 기록 버킷의 리전 (KAN-266) - 버킷이 없는 환경(staging)에서는 쓰이지 않는다.
+    region: ap-northeast-2     # 번역 기록 버킷의 리전 (KAN-266) - 버킷이 없는 환경에서는 쓰이지 않는다.
 
 # CloudWatch 지표 내보내기 (KAN-36, CloudWatchMetricsConfig). 경보가 읽는 지표(CloudWatchMetricsConfig.EXPORTED, KAN-371)만
 # 1분마다 올린다 - 예를 들어 회로 상태(accentury.ai.circuit.state)는 경보 ai-circuit-open(infra/modules/monitoring)이 본다. 네임스페이스는

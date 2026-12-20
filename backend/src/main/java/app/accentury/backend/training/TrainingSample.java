@@ -73,7 +73,7 @@ public record TrainingSample(
      * 객체 키 접두 - WAV와 JSON이 이 뒤에 확장자만 다르게 나란히 놓인다. 라벨 전용 건은 환경 접두 다음에
      * {@value #NO_AUDIO_SEGMENT} 조각이 하나 더 서고 JSON만 놓인다 - 그 뒤의 조각은 같은 순서다.
      *
-     * @param envPrefix 환경 접두 ({@code staging} 또는 {@code prod}, KAN-269) - 두 환경이 버킷 하나를 나눠 쓴다.
+     * @param envPrefix 환경 접두 (예: {@code prod}, KAN-269) - 버킷 하나 안에서 환경을 접두로 나눈다.
      */
     public String keyPrefix(String envPrefix) {
         String root = audioStored() ? envPrefix : envPrefix + "/" + NO_AUDIO_SEGMENT;

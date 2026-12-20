@@ -190,7 +190,7 @@ accentury:
     # (KAN-211 2단계). 없거나 자리 표시 값이면 알림만 꺼지고 저장은 그대로다 - 슬랙은 후기 저장의
     # 부수 기능이라 admin.token이나 kakao-admin-key처럼 경로를 없애는 쪽이 아니다. 로컬과 테스트는
     # 이 상태로 뜬다. 운영에서는 환경 변수로 주입한다 (ACCENTURY_FEEDBACK_SLACKWEBHOOKURL, SSM
-    # SecureString). 두 환경이 채널 하나를 함께 쓰므로 값도 같고, staging과 prod의 구분은 메시지
+    # SecureString). 환경이 늘어도 채널 하나를 함께 쓰므로 값도 같고, 환경 구분은 메시지
     # 머리의 환경 라벨이 한다 (FeedbackSlackNotifier). URL 자체가 시크릿이다 - 아는 사람은 누구나
     # 그 채널에 글을 쓸 수 있으므로 레포에도 티켓에도 적지 않는다.
     #
@@ -301,7 +301,7 @@ accentury:
   # admin과 같은 이유로 블록째 주석이다.
   # training:
   #   bucket: accentury-voice-<계정 ID>
-  #   key-prefix: staging
+  #   key-prefix: prod
   #   region: ap-northeast-2
   # /result 등급별 자산 (명세서 §3.7, KAN-25) - 서버가 내려주므로 앱 배포 없이 여기서 교체 (KAN-29/30)
   # 기동 시 5개 등급 전부 존재해야 한다 (TierAssets 검증). 공유 문구는 더미다 - 확정되면

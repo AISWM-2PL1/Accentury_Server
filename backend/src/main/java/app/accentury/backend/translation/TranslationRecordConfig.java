@@ -21,7 +21,7 @@ import java.util.Objects;
 /**
  * 번역 기록 저장의 배선 (KAN-266) - {@code accentury.translation.record-bucket}이 있을 때만 전부 만들어진다 (prod).
  * <p>
- * 없으면(staging, 로컬, 테스트) 이 클래스의 빈은 하나도 없고 {@code TranslationService}가
+ * 없으면(로컬, 테스트) 이 클래스의 빈은 하나도 없고 {@code TranslationService}가
  * {@link TranslationRecordStore#NONE}으로 자리를 채운다. 값이 있는데 비어 있는 것("")은 설정 실수라 뜨지 않는다 -
  * 조용히 no-op으로 접으면 prod에서 기록이 안 쌓이는 원인이 묻힌다 ({@code TrainingConfig}와 같은 규율).
  */

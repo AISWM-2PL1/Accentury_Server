@@ -1,7 +1,7 @@
 # backend 컨테이너 환경 변수의 정본 - SSM Parameter Store /accentury/{env}/* (KAN-129).
 #
-# 값이 전부 다른 모듈의 출력(RDS 주소, 마스터 시크릿 ARN, VPC CIDR, 도메인)이거나 두 환경이
-# 같은 상수라, 손으로 put-parameter 하면 재구축 때마다 어긋난다. 이름의 마지막 조각이 그대로
+# 값이 전부 다른 모듈의 출력(RDS 주소, 마스터 시크릿 ARN, VPC CIDR, 도메인)이거나 환경 공통
+# 상수라, 손으로 put-parameter 하면 재구축 때마다 어긋난다. 이름의 마지막 조각이 그대로
 # 컨테이너 환경 변수 이름이다 (accentury-up.sh, KAN-124) - Spring relaxed binding 규칙에 따라
 # 점은 밑줄로, 대시는 제거, 대문자다 (accentury.trusted-proxies -> ACCENTURY_TRUSTEDPROXIES).
 #
@@ -26,7 +26,7 @@ terraform {
   }
 }
 
-# ---- 배포 공통 상수 (두 환경 같은 값) ----
+# ---- 배포 공통 상수 (환경 공통 값) ----
 
 # 이 프로파일에서만 backend가 필수값 누락 시 기동을 세운다 (DeploymentConfigGuard).
 resource "aws_ssm_parameter" "spring_profiles_active" {
@@ -37,7 +37,7 @@ resource "aws_ssm_parameter" "spring_profiles_active" {
 
 # 전용 EC2의 ai 서비스 (KAN-36 A단계). 값은 인스턴스 주소가 아니라 프라이빗 영역의 이름이다 -
 # ASG가 인스턴스를 교체해도 새 인스턴스가 같은 이름의 A 레코드를 갱신하므로 이 값은 안 바뀐다.
-# 이름 자체는 network 모듈이 정하고(ai.accentury.internal, 두 환경 같은 값) 여기는 조립만 한다.
+# 이름 자체는 network 모듈이 정하고(ai.accentury.internal, 환경 공통 값) 여기는 조립만 한다.
 # 배포 갱신은 systemctl reload accentury(backend 호스트)로 backend.env에 반영된다.
 resource "aws_ssm_parameter" "ai_base_url" {
   name  = "${var.ssm_prefix}/ACCENTURY_ANALYSIS_AIBASEURL"
@@ -83,7 +83,7 @@ resource "aws_ssm_parameter" "web_test_url" {
 # 등급 이미지의 기준 URL (§3.7 share.imageUrl, KAN-132). backend가 등급 code로 `{기준}/{code}.png`를
 # 만든다 - 값 5개 대신 1개다. 이미지는 웹 S3 버킷의 share/ 아래에 있고(scripts/publish-share-assets.sh)
 # CloudFront 기본 동작(S3 오리진)이 서빙한다. 파일명에 확장자가 있어 SPA 재작성 Function에 걸리지
-# 않는다. 도메인이 환경마다 달라 여기서 조립한다 - 코드 기본값(prod 도메인)이 staging에 새면 안 된다.
+# 않는다. 도메인은 환경의 값이라 여기서 조립한다 - 코드 기본값(prod 도메인)이 다른 환경에 새면 안 된다.
 resource "aws_ssm_parameter" "asset_base_url" {
   name  = "${var.ssm_prefix}/ACCENTURY_RESULT_ASSETBASEURL"
   type  = "String"
@@ -100,7 +100,7 @@ resource "aws_ssm_parameter" "asset_base_url" {
 #
 # ephemeral 값은 plan과 apply마다 새로 뽑히지만, provider는 value_wo_version이 바뀔 때만 그 값을 쓴다.
 # 그래서 아래 버전 숫자를 올리는 것이 곧 회전이다 - 올린 뒤 apply, ai 호스트 reload, backend 새 배포,
-# E2E 스모크 순서다 (docs/ops/secrets-ssm.md "시크릿 회전 (KAN-242)" 절). 두 환경이 같은 모듈을 쓰므로 숫자 하나가 두 환경의 회전이고,
+# E2E 스모크 순서다 (docs/ops/secrets-ssm.md "시크릿 회전 (KAN-242)" 절). 환경이 여럿이면 같은 모듈이라 숫자 하나가 모든 환경의 회전이고,
 # 한 환경만 apply한 동안 다른 환경 plan에는 파라미터 갱신이 남는다 - 그 환경도 회전해야 한다는 표시다.
 #
 # 이 파라미터의 다른 인자(description, type 등)를 바꿀 때도 버전을 함께 올린다. provider는 다른 인자가
@@ -231,7 +231,7 @@ resource "aws_ssm_parameter" "ai_analysis_timeout_seconds" {
 # 그 다음 backend 태스크를 새로 띄운다 (secrets는 태스크 시작 시 한 번 읽힌다, docs/ops/secrets-ssm.md "카카오 공유 웹훅 검증 키 (KAN-164)" 절).
 # 자리 표시 값으로 뜬 backend는 웹훅을 전부 401로 거부한다 - backend가 이 리터럴을 키로 인정하지 않기 때문이고
 # (KakaoWebhookAuth.PLACEHOLDER, SsmEnvironmentBindingTest가 대조), 그래서 카운트가 새지도 부풀지도 않는다.
-# 두 환경이 같은 카카오 앱을 쓰므로 값도 같다.
+# 환경이 늘어도 같은 카카오 앱을 쓰므로 값도 같다.
 #
 # value가 아니라 value_wo(write-only)다 (Codex sol 리뷰 P2). value로 두고 ignore_changes를 걸면 갱신 diff만
 # 억제될 뿐 refresh가 실제 값을 읽어 state에 평문으로 남긴다 - 손으로 넣은 Admin 키가 state 읽는 쪽에
@@ -253,8 +253,8 @@ resource "aws_ssm_parameter" "kakao_admin_key" {
 # 카카오 키와 다른 점은 하나다: 이 파라미터는 backend의 필수 설정이 아니다(DeploymentConfigGuard
 # 밖이다). 자리 표시 값으로 뜬 backend는 알림만 끄고 후기는 그대로 저장하므로, apply와 이미지
 # 배포의 순서 제약이 없고 값을 아직 안 넣은 채로 배포해도 아무것도 멈추지 않는다
-# (FeedbackSlackNotifier). 채널이 하나라 두 환경이 같은 값을 쓰고, staging과 prod는 메시지
-# 머리의 환경 라벨로 가른다.
+# (FeedbackSlackNotifier). 채널이 하나라 환경이 늘어도 같은 값을 쓰고, 메시지 머리의 환경 라벨로
+# 가른다.
 resource "aws_ssm_parameter" "feedback_slack_webhook_url" {
   name             = "${var.ssm_prefix}/ACCENTURY_FEEDBACK_SLACKWEBHOOKURL"
   type             = "SecureString"
@@ -284,7 +284,7 @@ resource "aws_ssm_parameter" "jwt_secret" {
 # IdP 토큰이 우리 앱의 것인지 가르는 값 셋 (명세서 §3.9). 시크릿이 아니라 String이다. 값은 IdP 콘솔에서 만드는 것이라
 # (KAN-224 콘솔 설정) 받기 전에는 tfvars의 기본값인 자리 표시 값이고, 그동안 그 IdP 로그인만 401이다 - 기동과 다른 IdP는
 # 영향이 없다 (backend JwksIdTokens.configured). 값을 받으면 tfvars에 적고 apply한 뒤 backend 태스크를 새로 띄운다.
-# 두 환경이 같은 IdP 앱을 쓰면 값도 같다.
+# 환경이 늘어도 같은 IdP 앱을 쓰면 값도 같다.
 resource "aws_ssm_parameter" "google_client_id" {
   name  = "${var.ssm_prefix}/ACCENTURY_AUTH_GOOGLECLIENTID"
   type  = "String"
@@ -376,7 +376,7 @@ resource "aws_ssm_parameter" "translation_model" {
   value = var.translation_model
 }
 
-# 번역 기록 버킷 스위치 - 버킷 이름을 넘긴 환경(prod)에만 생긴다. 없는 환경(staging)의 태스크에는 이 환경 변수가 아예
+# 번역 기록 버킷 스위치 - 버킷 이름을 넘긴 환경(prod)에만 생긴다. 넘기지 않은 환경의 태스크에는 이 환경 변수가 아예
 # 없어 backend가 S3 클라이언트도 기록 빈도 만들지 않는다 (TranslationRecordConfig의 조건이 이 프로퍼티다).
 resource "aws_ssm_parameter" "translation_record_bucket" {
   count = var.translation_record_bucket_name == null ? 0 : 1
@@ -389,12 +389,12 @@ resource "aws_ssm_parameter" "translation_record_bucket" {
 # ---- 음성 저장 S3 (KAN-201, KAN-269) ----
 
 # 버킷 이름이 있는 환경에만 두 파라미터가 생긴다 - 없는 환경의 태스크 정의에는 이 환경 변수가 아예 없어 backend가
-# S3 클라이언트도 저장 빈도 만들지 않는다 (TrainingConfig의 조건이 버킷 프로퍼티다). 두 환경이 같은 deploy
+# S3 클라이언트도 저장 빈도 만들지 않는다 (TrainingConfig의 조건이 버킷 프로퍼티다). 배포된 환경은 모두 같은 deploy
 # 프로파일을 쓰므로 환경별 yml 없이 이 파라미터가 스위치다. 이름은 Spring 프로퍼티 규칙이다
 # (accentury.training.bucket, accentury.training.key-prefix).
 #
-# 버킷은 두 환경이 함께 쓰는 음성 전용 버킷 하나다 (KAN-269, bootstrap/voice.tf). 환경은 키 접두사로 나뉘고, 그
-# 접두사가 KEYPREFIX다 - 끝에 슬래시가 없는 환경 이름(staging, prod)이다. 태스크 역할의 PutObject가 같은 접두사
+# 버킷은 계정에 하나인 음성 전용 버킷이다 (KAN-269, bootstrap/voice.tf). 환경은 키 접두사로 나뉘고, 그
+# 접두사가 KEYPREFIX다 - 끝에 슬래시가 없는 환경 이름(prod)이다. 태스크 역할의 PutObject가 같은 접두사
 # 아래로만 열려 있어(fargate 모듈) 이 값이 환경 이름과 다르면 저장이 AccessDenied로 실패한다.
 resource "aws_ssm_parameter" "training_bucket" {
   count = var.training_bucket_name == null ? 0 : 1

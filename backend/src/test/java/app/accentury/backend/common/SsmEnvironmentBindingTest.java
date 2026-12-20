@@ -41,8 +41,8 @@ class SsmEnvironmentBindingTest {
      * <p>
      * 프로파일 스위치는 검증 대상이 아니라 검증을 켜는 값이고, 분석 시간 예산 셋(KAN-22)은 없어도
      * 기동이 되는 조정값이다 - 없으면 application.yml의 기본값으로 뜬다. 가드에 넣으면 "없으면
-     * 기동을 세운다"가 되어, 값 하나 지웠다고 배포가 멎는다. 학습 데이터 버킷(KAN-201)은 staging에만
-     * 만들어지는 optional 파라미터라 역시 가드 밖이다 - prod에는 이름 자체가 없어야 한다.
+     * 기동을 세운다"가 되어, 값 하나 지웠다고 배포가 멎는다. 음성 버킷(KAN-201, KAN-269)은 수집을 켠
+     * 환경에만 오는 optional 파라미터라 역시 가드 밖이다.
      * <p>
      * 후기 슬랙 웹훅 URL(KAN-211)도 가드 밖이다. 카카오 검증 키와 모양은 같지만(콘솔이 발급하는
      * 값, Terraform은 자리만 만든다) 위험이 다르다 - 카카오 키가 없으면 웹훅 경로가 인증 없이
@@ -86,8 +86,8 @@ class SsmEnvironmentBindingTest {
         ssm.put(DeploymentConfigGuard.AI_TOKEN.ssmName(), "shared-secret-0123456789abcdef0123456789abcdef");
         ssm.put(DeploymentConfigGuard.TRUSTED_PROXIES.ssmName(), "10.1.0.0/16");
         ssm.put(DeploymentConfigGuard.ADMIN_TOKEN.ssmName(), "0123456789abcdef0123456789abcdef");
-        ssm.put(DeploymentConfigGuard.WEB_TEST_URL.ssmName(), "https://staging.accentury.app/t?c=kko_share");
-        ssm.put(DeploymentConfigGuard.ASSET_BASE_URL.ssmName(), "https://staging.accentury.app/share");
+        ssm.put(DeploymentConfigGuard.WEB_TEST_URL.ssmName(), "https://env.example.test/t?c=kko_share");
+        ssm.put(DeploymentConfigGuard.ASSET_BASE_URL.ssmName(), "https://env.example.test/share");
         ssm.put(DeploymentConfigGuard.KAKAO_ADMIN_KEY.ssmName(), "0123456789abcdef0123456789abcdef");
         // 계정 인증 (KAN-223)
         ssm.put(DeploymentConfigGuard.JWT_SECRET.ssmName(), "jwt-secret-0123456789abcdef0123456789abcdef");
@@ -122,7 +122,7 @@ class SsmEnvironmentBindingTest {
                         "ACCENTURY_ANALYSIS_PROCESSINGTIMEOUT", "400s",
                         "ACCENTURY_ANALYSIS_DISPATCHCONCURRENCY", "2",
                         "ACCENTURY_TRAINING_BUCKET", "accentury-voice-123456789012",
-                        "ACCENTURY_TRAINING_KEYPREFIX", "staging",
+                        "ACCENTURY_TRAINING_KEYPREFIX", "prod",
                         "ACCENTURY_FEEDBACK_SLACKWEBHOOKURL",
                         "https://hooks.slack.com/services/T000/B000/binding-check",
                         "ACCENTURY_AUTH_APPLETEAMID", "TEAM012345",
@@ -136,7 +136,7 @@ class SsmEnvironmentBindingTest {
         // 버킷은 샘플이 조용히 안 쌓이고, 접두는 기동이 실패한다.
         assertEquals("accentury-voice-123456789012",
                 tunedBinder.bind("accentury.training.bucket", String.class).get());
-        assertEquals("staging", tunedBinder.bind("accentury.training.key-prefix", String.class).get());
+        assertEquals("prod", tunedBinder.bind("accentury.training.key-prefix", String.class).get());
         // 후기 슬랙 웹훅 URL (KAN-211) - 이름이 어긋나면 값을 넣어도 알림이 조용히 꺼진 채로 뜬다.
         // 대시가 셋이라(slack-web-hook이 아니라 slack-webhook-url) relaxed binding 이름이 특히 헷갈린다.
         assertEquals("https://hooks.slack.com/services/T000/B000/binding-check",

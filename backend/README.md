@@ -50,7 +50,7 @@ AI 서버로 보내므로 `accentury.analysis.ai-base-url`과 `accentury.analysi
 대조한다.
 
 `V1__baseline.sql`은 옛 V1~V12를 하나로 합친 재베이스라인 파일이다. 합친 출처 표는 그 파일 머리
-주석에 있고, staging과 prod의 이력에서 V1은 `1 / BASELINE` 한 행이다 (V1을 실행하지 않고 기록만 했다). 전환
+주석에 있고, prod 이력에서 V1은 `1 / BASELINE` 한 행이다 (V1을 실행하지 않고 기록만 했다). 전환
 경위는 `docs/wiki/infra-history.md`의 Flyway 재베이스라인 항목, 절차와 복구 경로는
 [`docs/ops/rds-flyway.md`](../docs/ops/rds-flyway.md)에 있다.
 

@@ -32,7 +32,7 @@ CloudFront 앞단 WAF 웹 ACL(KAN-149, KAN-244)과 전송 구간, 엣지 보안 
 | 30 | `aws-known-bad-inputs` | `AWSManagedRulesKnownBadInputsRuleSet` (Log4j, Java 역직렬화 등) | 없음 |
 | 40 | `aws-ip-reputation` | `AWSManagedRulesAmazonIpReputationList` (아마존 위협 인텔리전스의 봇, 정찰, DDoS 출처 IP) (KAN-244) | 없음. `waf_enforce`와 `waf_ip_reputation_enforce`가 둘 다 true일 때만 차단 |
 
-지금 값은 두 환경 같다.
+지금 prod 값이다.
 
 | 변수 | 값 |
 | --- | --- |
@@ -75,11 +75,14 @@ COUNT 한 줄(라벨 `SizeRestrictions_Body`)이 남는다. 업로드는 하루 
 
 ### Count 관찰 후 Block 전환
 
-새 규칙을 넣거나 환경을 처음 지을 때의 절차다. 지금 두 환경은 이 절차를 마치고 Block이다.
+새 규칙을 넣을 때의 절차다. 먼저 돌려 볼 환경이 따로 없어 관찰은 prod에서 한다. 지금 prod는 IP 평판을 뺀 여섯 규칙이
+Block이다.
 
-1. `waf_enforce = false`로 apply한다. IP 평판을 뺀 다섯 규칙이 Count라 아무것도 막지 않고
-   매치만 로그에 남긴다(IP 평판 규칙은 `waf_ip_reputation_enforce`도 true여야 차단하므로 이때도 Count다).
-2. 실제 녹음 파일로 앱 전 구간(세션 생성, 업로드 10건 이상, 완료, 결과)을 돌린다.
+1. 새 규칙만 Count로 apply한다. prod에서 `waf_enforce = false`로 내리면 이미 Block인 여섯 규칙까지 Count가 되어 아무것도
+   막지 않는다. 그래서 IP 평판 규칙처럼 새 규칙에 따로 변수를 두고(IP 평판은 `waf_enforce`와 `waf_ip_reputation_enforce`가
+   둘 다 true일 때만 차단한다) 그 값을 false로 시작한다. 전부 Count로 시작하는 `waf_enforce = false`는 사용자를 받기 전의
+   새 환경에서만 쓴다.
+2. 실제 녹음 파일로 앱 전 구간(세션 생성, 업로드 10건 이상, 완료, 결과)을 돌리고, 실사용자 요청도 쌓이게 둔다.
 3. us-east-1 CloudWatch Logs Insights에서 로그 그룹 `aws-waf-logs-accentury-<env>`
    (output `waf_log_group`)에 다음을 돌린다.
 
@@ -95,12 +98,13 @@ COUNT 한 줄(라벨 `SizeRestrictions_Body`)이 남는다. 업로드는 하루 
    COUNT(본문 규칙 라벨)는 업로드마다 남는 것이 정상이다. `aws-common-body` 매치가 있으면
    스코프 다운이 빠진 것이다. 다른 경로의 매치는 규칙 이름을 티켓에 기록하고 오탐
    여부를 판단한다.
-4. 오탐 건수와 규칙을 티켓에 기록한 뒤 `waf_enforce = true`로 apply한다.
-   staging 먼저, 기록 뒤 prod.
+4. 오탐 건수와 규칙을 티켓에 기록한 뒤 그 규칙의 변수를 true로 apply한다.
 5. 전환 확인: 같은 IP에서 `POST /v0/sessions`를 `waf_rate_limit`건 넘게 보내면 429와
    위 JSON 봉투가 오고, 로그에 `action = BLOCK`, `terminatingRuleId =
    rate-limit-costly-posts`가 남는다. WAF는 약 10초 간격으로 집계하므로 넘긴 직후
    몇 건은 통과한다. 차단은 IP의 5분 창 요청 수가 임계값 아래로 내려가면 풀린다.
+   요청마다 `X-Admin-Token`에 관리자 토큰을 실어 합성 트래픽으로 표시한다(KAN-138, `scripts/e2e_smoke.py`와 같은
+   방식). 표시 없이 만든 세션은 익명 집계에 실사용자 응시로 남는다.
 
 prod는 staging의 Count 관찰과 Block 전환 실증(KAN-169) 뒤 처음부터 Block으로 지었다.
 
@@ -131,12 +135,12 @@ fields @timestamp, @message
 
 ### IP 평판 규칙 (KAN-244)
 
-지금 두 환경 모두 `waf_ip_reputation_enforce = false`라 이 규칙만 Count다. 2026-10-29에 앱 출시 뒤 prod의 Count 로그를 보고 전환하기로 정했다. 처음 계획(2026-10-02, staging 일주일 관찰 뒤 staging부터 true)은 이 결정으로 대체됐다.
+지금 prod는 `waf_ip_reputation_enforce = false`라 이 규칙만 Count다. 2026-10-29에 앱 출시 뒤 prod의 Count 로그를 보고 전환하기로 정했다. 처음 계획(2026-10-02, staging 일주일 관찰 뒤 staging부터 true)은 이 결정으로 대체됐다.
 
 다른 규칙이 이미 Block인 뒤에 들어온 규칙이라 혼자 Count 관찰을 거친다. 관찰은 위 "Count 관찰 후 Block 전환" 3번의 WAF 로그
 그룹에서 `@message like /aws-ip-reputation/`으로 걸러 IP와 경로를 본다. 그룹 안 규칙 이름은
 `AWSManagedIPReputationList`, `AWSManagedReconnaissanceList`, `AWSManagedIPDDoSList`다. 공용 VPN과 클라우드
-대역의 정상 사용자가 섞여 있으면 오탐이다. 오탐 기록을 KAN-244에 남긴 뒤 true로 apply한다. apply는 staging부터 하고 prod가 뒤따른다.
+대역의 정상 사용자가 섞여 있으면 오탐이다. 오탐 기록을 KAN-244에 남긴 뒤 prod tfvars를 true로 바꿔 apply한다.
 
 ### rate limit 임계값의 근거
 
@@ -162,13 +166,11 @@ fields @timestamp, @message
 - 공유 Wi-Fi(학교, 시연장)는 외부 IP가 하나다. 레벨테스트와 학습을 동시에 하는 20명 기준, 보통
   20명 x (8 + 10) = 360 < 400. 전원이 재녹음을 다 쓰고 학습도 빠르게 넘기는 최악 20명 x (8 + 15) = 460은
   넘는다. 시연 인원이 20명을 넘거나 학습 위주 시연이면 당일 tfvars 값을 올려 apply한다.
-- staging도 같은 값이다. staging에서 본 결과가 prod에 그대로 적용되어야 Count 관찰의
-  의미가 있다.
 
 ### 비용
 
-환경당 월 약 12달러(웹 ACL 5 + 규칙 7개 x 1) + 요청 100만 건당 0.60달러. 로그는 매치된
-요청(음성 업로드의 COUNT 포함)만 7일 보존이라 1달러 미만. 두 환경 합산 월 24달러 안팎이다.
+prod 하나에 월 약 12달러(웹 ACL 5 + 규칙 7개 x 1) + 요청 100만 건당 0.60달러다. 로그는 매치된
+요청(음성 업로드의 COUNT 포함)만 7일 보존이라 1달러 미만이다.
 
 ## 전송 구간과 엣지 보안 (KAN-245)
 
@@ -177,10 +179,9 @@ fields @timestamp, @message
 | 항목 | 어디 | 내용 |
 | --- | --- | --- |
 | S3 TLS 강제 | `modules/edge`(web), `modules/ai-host`(boot), bootstrap(tfstate는 `main.tf`, audit는 `audit.tf`, 음성 버킷 voice는 `voice.tf`), `envs/prod/main.tf`(번역 기록 버킷 `accentury-translator-prompt-<account_id>`, prod만) | `aws:SecureTransport = false` 요청 전부 거부 |
-| S3 TLS 강제 (관리 밖) | 옛 staging 학습 버킷 `accentury-staging-training-<account_id>`. Terraform 관리 밖이고 KAN-239의 버킷 정책이 실물로 남아 있다 | 같음 |
 | 보안 응답 헤더 | `modules/edge`의 `aws_cloudfront_response_headers_policy.security`, 세 동작 모두 | HSTS 1년 + includeSubDomains(preload 없음), nosniff, `X-Frame-Options: DENY`, `strict-origin-when-cross-origin`, CSP는 Report-Only. 수집 지점(`report-uri`/`report-to`)이 아직 없어 위반은 브라우저 콘솔에만 찍힌다. enforce 전환 후속은 수집 엔드포인트부터다. |
 | JDBC 서버 인증서 검증 | `modules/config`의 `SPRING_DATASOURCE_URL`, `backend/Dockerfile` | `sslmode=verify-full` + 이미지 안 RDS 전역 CA 번들. 서버 쪽 `rds.force_ssl`은 PG16 기본 파라미터 그룹에서 이미 1 |
-| backend 아웃바운드 | `modules/network` | 443(IPv4, IPv6)과 SG 참조 2개(RDS 5432, AI ALB 8000)만 |
+| backend 아웃바운드 | `modules/network` | 443(IPv4, IPv6)과 SG 참조 2개(RDS 5432, AI 호스트 8000)만 |
 | 계정 감사, 위협 탐지 | `bootstrap/audit.tf` | CloudTrail 관리 이벤트 + 음성, tfstate 버킷 S3 데이터 이벤트, GuardDuty + S3 보호 |
 
 ### JDBC 서버 인증서 검증의 적용 순서
@@ -188,7 +189,7 @@ fields @timestamp, @message
 `sslrootcert`가 가리키는 CA 번들은 backend 이미지 안에 있다. SSM의 URL이 먼저 바뀌고 옛 이미지 태스크가 뜨면
 파일이 없어 DB 연결이 실패하고 기동하지 못한다. 그래서 환경을 새로 짓거나 이 설정을 다시 걸 때는 환경마다 다음 순서를 지킨다.
 
-1. 이 변경이 든 이미지가 먼저 배포된다 (staging은 Dev push, prod는 Release 승격). URL이 그대로라 이 이미지는 옛
+1. 이 변경이 든 이미지가 먼저 배포된다 (Release 승격). URL이 그대로라 이 이미지는 옛
    방식으로 붙는다.
 2. 그 뒤 `terraform apply`로 URL을 바꾸고, Actions "Image Deploy"를 같은 태그로 다시 돌려 태스크가 새 URL을
    읽게 한다 (secrets는 태스크 시작 때 한 번 읽힌다).

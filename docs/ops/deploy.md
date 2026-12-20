@@ -25,10 +25,10 @@ GitHub environment와 변수는 [github.md](github.md), backend 서비스 쪽 �
 공유 링크 `https://accentury.app/t?c=...`를 브라우저 대신 앱이 받게 하려면 도메인이 앱을 인정한다고 공개 선언해야 한다. 그 선언 파일 두 개(`apple-app-site-association`, `assetlinks.json`)가 웹 버킷의 `/.well-known/` 아래 산다.
 
 ```
-scripts/publish-well-known.sh staging      # 또는 prod
+scripts/publish-well-known.sh prod
 ```
 
-정본은 `infra/well-known/<env>/.well-known/`이고, 값의 근거, 게시 뒤 확인 명령, Play App Signing 함정은 전부 [infra/well-known/README.md](../../infra/well-known/README.md)에 있다. 여기서는 위 공통 사실에 더해 하나만 적는다.
+정본은 `infra/well-known/prod/.well-known/`이고, 값의 근거, 게시 뒤 확인 명령, Play App Signing 함정은 전부 [infra/well-known/README.md](../../infra/well-known/README.md)에 있다. 여기서는 위 공통 사실에 더해 하나만 적는다.
 
 - CloudFront의 SPA 재작성 Function이 `/.well-known/`을 예외로 빼 준다는 전제 위에 선다(docs/wiki/infra-decisions.md의 SPA 재작성 Function 항목). 예외가 빠지면 확장자 없는 `apple-app-site-association`이 index.html로 치환돼 iOS 검증만 조용히 죽는다.
 
@@ -41,7 +41,7 @@ scripts/publish-well-known.sh staging      # 또는 prod
 이미지는 웹 S3 버킷의 `share/` 아래에 산다. CloudFront 기본 동작(S3 오리진, 캐싱 최적화)이 서빙하고, 파일명에 확장자가 있어 SPA 재작성 Function에는 걸리지 않는다.
 
 ```
-scripts/publish-share-assets.sh staging     # 또는 prod
+scripts/publish-share-assets.sh prod
 ```
 
 5장을 `image/png`, `Cache-Control: public, max-age=86400`으로 올리고 `/share/*`를 무효화한 뒤 도메인으로 200과 내용 일치를 확인한다. 몇 번을 돌려도 같은 결과다(멱등). 캐릭터가 바뀌면 Accentury_App 레포의 `assets/characters/build.py`로 다시 만들어 `infra/share-assets/`의 복사본을 바꾸고 이 스크립트만 돌린다. **서버와 앱 배포는 없다**(AC: 이미지 교체는 S3 업로드만으로 반영). 대상 버킷과 배포 ID는 terraform output에서 읽고, 없으면 `WEB_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID` 환경 변수로 준다. E2E 스모크(KAN-138)가 완주 뒤 `share.imageUrl`에 HEAD를 보내 200 `image/png`를 확인하므로, 이미지를 안 올린 환경은 스모크에서 드러난다.
