@@ -19,21 +19,21 @@ backend는 `modules/fargate`가 만드는 ECS Fargate 서비스다. EC2 위 dock
 | 구성 | 값 | 비고 |
 | --- | --- | --- |
 | 클러스터 | `accentury-{env}`, 용량 공급자 `FARGATE`만 | `FARGATE_SPOT`은 연결하지 않는다(2026-09-01 결정). Container Insights 끔 |
-| 태스크 정의 | 패밀리 `accentury-{env}-backend`, 0.25 vCPU / 1 GB, `ARM64`(Graviton, KAN-381), 컨테이너 `backend` 1개 | image = ECR `accentury/backend:<SSM IMAGE_TAG>`, secrets = config 모듈의 SSM 파라미터(staging 26개, prod 27개, 아래), `stopTimeout` 120초, awslogs `/accentury/{env}/backend`(14일), 컨테이너 healthCheck = compose와 같은 bash `/dev/tcp` 검사(interval 10초, retries 6, startPeriod 240초). 이미지는 amd64와 arm64를 함께 담는다(`scripts/push-images.sh`) |
+| 태스크 정의 | 패밀리 `accentury-{env}-backend`, 0.25 vCPU / 1 GB, `ARM64`(Graviton, KAN-381), 컨테이너 `backend` 1개 | image = ECR `accentury/backend:<SSM IMAGE_TAG>`, secrets = config 모듈의 SSM 파라미터(prod 27개, 아래), `stopTimeout` 120초, awslogs `/accentury/{env}/backend`(14일), 컨테이너 healthCheck = compose와 같은 bash `/dev/tcp` 검사(interval 10초, retries 6, startPeriod 240초). 이미지는 amd64와 arm64를 함께 담는다(`scripts/push-images.sh`) |
 | 서비스 | `backend`, desired 1 고정, 용량 공급자 전략 `FARGATE` weight 1 | 롤링 배포(min 100% / max 200%), 회로 차단기 + 자동 롤백, `health_check_grace_period_seconds` 300초, 퍼블릭 서브넷 + 퍼블릭 IP, `backend-sg`, 대상 그룹 ip:8080. 오토스케일링은 없다(아래 "태스크 크기와 수") |
 | 실행 역할 | `accentury-{env}-backend-execution` | `AmazonECSTaskExecutionRolePolicy`(ECR pull, 로그) + 이 환경 config 파라미터(secrets 목록과 같다)의 `ssm:GetParameters`. ECS 에이전트 몫이라 컨테이너 안에서는 보이지 않는다 |
 | 태스크 역할 | `accentury-{env}-backend-task` | 아래 표. 애플리케이션이 SDK 기본 체인으로 받는다. IMDS hop limit 조정이 없다 |
 
-secrets 목록은 `modules/config/outputs.tf`의 `parameter_names`다. 이 중 기동 때 비어 있으면 안 되는 이름과 프로퍼티의 대응은 backend의 `DeploymentConfigGuard.SSM_NAMES`가 정본이다 ([`secrets-ssm.md`](secrets-ssm.md)). 공통 24개에 음성 저장 파라미터 2개(`training_bucket_enabled`, 두 환경 true)가 붙어 staging 26개, 번역 기록 버킷 파라미터 1개(`translation_records_enabled`, prod만 true)가 더 붙어 prod 27개다. 저장을 끈 환경의 목록에는 그 이름이 없다.
+secrets 목록은 `modules/config/outputs.tf`의 `parameter_names`다. 이 중 기동 때 비어 있으면 안 되는 이름과 프로퍼티의 대응은 backend의 `DeploymentConfigGuard.SSM_NAMES`가 정본이다 ([`secrets-ssm.md`](secrets-ssm.md)). 공통 24개에 음성 저장 파라미터 2개(`training_bucket_enabled`)와 번역 기록 버킷 파라미터 1개(`translation_records_enabled`)가 붙어 prod는 27개다(둘 다 prod tfvars에서 true). 저장을 끈 환경의 목록에는 그 이름이 없다.
 
 태스크 역할의 권한은 애플리케이션이 실제로 부르는 것뿐이다.
 
-| 권한 | 대상 | 환경 |
+| 권한 | 대상 | 조건 |
 | --- | --- | --- |
-| `secretsmanager:GetSecretValue` | RDS 마스터 시크릿(KAN-129, 7일 회전이라 값을 복사하지 않는다) | 두 환경 |
-| `cloudwatch:PutMetricData` | 네임스페이스 `accentury/backend` 조건(KAN-36) | 두 환경 |
-| `s3:PutObject` | 음성 전용 버킷의 `<env>/*`(KAN-201, KAN-269). Get, List, Delete는 없다 | 두 환경(`training_bucket_enabled`) |
-| `s3:PutObject` | 번역 기록 버킷의 `translations/*`(KAN-266). Get, List, Delete는 없다 | prod만(`translation_records_enabled`) |
+| `secretsmanager:GetSecretValue` | RDS 마스터 시크릿(KAN-129, 7일 회전이라 값을 복사하지 않는다) | 항상 |
+| `cloudwatch:PutMetricData` | 네임스페이스 `accentury/backend` 조건(KAN-36) | 항상 |
+| `s3:PutObject` | 음성 전용 버킷의 `<env>/*`(KAN-201, KAN-269). Get, List, Delete는 없다 | `training_bucket_enabled` (prod true) |
+| `s3:PutObject` | 번역 기록 버킷의 `translations/*`(KAN-266). Get, List, Delete는 없다 | `translation_records_enabled` (prod true) |
 
 ECS Exec(대화형 접속)은 일부러 켜지 않았다(2026-09-02 결정). 태스크 안에서 재현해야 하는 상황이 오면 서비스에 `enable_execute_command = true`를 주고 태스크 역할에 ssmmessages 4종(CreateControlChannel, CreateDataChannel, OpenControlChannel, OpenDataChannel)을 더한 뒤 새 배포를 강제한다.
 
@@ -54,13 +54,13 @@ ECS Exec(대화형 접속)은 일부러 켜지 않았다(2026-09-02 결정). 태
 secrets는 태스크가 시작할 때 한 번 읽힌다. SSM 값이 바뀌어도(관리자 토큰 재발급 등) 도는 태스크에는 반영되지 않으므로 태스크를 새로 띄운다.
 
 ```
-aws ecs update-service --cluster accentury-staging --service backend --force-new-deployment
+aws ecs update-service --cluster accentury-prod --service backend --force-new-deployment
 ```
 
 ## 운영 확인
 
 ```
-cd infra/envs/staging
+cd infra/envs/prod
 cluster=$(terraform output -raw ecs_cluster_name)
 aws ecs describe-services --cluster "$cluster" --services backend \
   --query 'services[0].[status,runningCount,taskDefinition,deployments[].[id,status,rolloutState,rolloutStateReason]]' --output json
@@ -90,7 +90,7 @@ Application Auto Scaling이 1개에서 3개로 조절했다 (KAN-168, 목표 추
 
 | 값 | 어디서 바꾸나 | 비고 |
 | --- | --- | --- |
-| CPU, 메모리, 아키텍처 | `modules/fargate/variables.tf`의 `task_cpu`, `task_memory`, `cpu_architecture` 기본값 | 두 환경이 같아야 해서 tfvars가 아니다. 이미지가 두 아키텍처를 담아 `X86_64`로 되돌려도 같은 이미지가 돈다. |
+| CPU, 메모리, 아키텍처 | `modules/fargate/variables.tf`의 `task_cpu`, `task_memory`, `cpu_architecture` 기본값 | tfvars가 아니라 모듈 기본값이다. 이미지가 두 아키텍처를 담아 `X86_64`로 되돌려도 같은 이미지가 돈다. |
 | JVM 힙 비율 | `backend/Dockerfile`의 `JAVA_OPTS`(`MaxRAMPercentage` 60) | 75%면 1 GB에서 힙이 찰 때 힙 밖 메모리(200 MB에서 300 MB)와 합쳐 한도를 넘어 Java 오류 로그 없이 강제 종료될 수 있다. 2 GB로 물러서도 60%면 힙 1.2 GB라 충분하다. |
 | JIT 컴파일러 | `backend/Dockerfile`의 `JAVA_OPTS`(`TieredStopAtLevel=1`, C1까지만) | 기본값이면 C2 컴파일이 기동 중의 적은 CPU를 Spring 초기화와 나눠 써 0.25 vCPU에서 기동이 크게 늘어나는 것으로 본다. 2026-12-16 맥 arm64 실측(0.25 vCPU, 1 GB 한도)의 Spring 기동은 기본 75.2초, C1만 29.4초(0.5 vCPU 기본 27.2초)였다. 대가는 최고 처리 성능이 C2보다 낮은 것인데 평소 CPU p99가 6.7%(0.5 vCPU 기준)라 여유가 있다. |
 | 태스크 수 | `desired_count`(1) | 오토스케일링이 없어 Terraform이 이 값을 다시 소유한다. 늘리면 인메모리 상태(요청 제한, 회로, 혼잡 판정)가 태스크마다 갈라진다 (KAN-167). |

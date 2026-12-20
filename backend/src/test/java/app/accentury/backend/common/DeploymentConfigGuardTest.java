@@ -113,8 +113,8 @@ class DeploymentConfigGuardTest {
                 .withProperty("accentury.analysis.ai-token", "shared-secret-0123456789abcdef0123456789abcdef")
                 .withProperty("accentury.trusted-proxies", "10.1.0.0/16")
                 .withProperty("accentury.admin.token", "0123456789abcdef0123456789abcdef")
-                .withProperty("accentury.result.web-test-url", "https://staging.accentury.app/t?c=kko_share")
-                .withProperty("accentury.result.asset-base-url", "https://staging.accentury.app/share")
+                .withProperty("accentury.result.web-test-url", "https://env.example.test/t?c=kko_share")
+                .withProperty("accentury.result.asset-base-url", "https://env.example.test/share")
                 .withProperty("accentury.share.kakao-admin-key", "0123456789abcdef0123456789abcdef")
                 .withProperty("accentury.auth.jwt-secret", "jwt-secret-0123456789abcdef0123456789abcdef")
                 // IdP 값은 자리 표시 값이어도 통과다 - 콘솔에서 받기 전의 정상 상태다 (KAN-223).

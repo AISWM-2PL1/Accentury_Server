@@ -36,7 +36,7 @@ class TrainingConfigTest {
     @Test
     void 버킷이_있으면_S3_저장_빈이_뜬다() {
         runner.withPropertyValues("accentury.training.bucket=accentury-voice-123456789012",
-                        "accentury.training.key-prefix=staging",
+                        "accentury.training.key-prefix=prod",
                         "accentury.training.region=ap-northeast-2")
                 .run(context -> {
                     assertTrue(context.containsBean("trainingS3Client"));
@@ -49,7 +49,7 @@ class TrainingConfigTest {
      * 뜨면 저장이 전부 AccessDenied로 삼켜지고 샘플이 안 쌓이는 원인이 묻힌다.
      */
     @ParameterizedTest
-    @ValueSource(strings = {"", "accentury.training.key-prefix=", "accentury.training.key-prefix=staging/",
+    @ValueSource(strings = {"", "accentury.training.key-prefix=", "accentury.training.key-prefix=prod/",
             "accentury.training.key-prefix=Prod", "accentury.training.key-prefix=a/b"})
     void 버킷이_있는데_환경_접두가_없거나_틀리면_기동을_세운다(String keyPrefixProperty) {
         ApplicationContextRunner withBucket = runner.withPropertyValues(

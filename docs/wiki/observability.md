@@ -118,7 +118,7 @@ json-file이던 동안에는 교체와 함께 사라졌다.
 배포 뒤 한 번, 그리고 로그 형식을 건드릴 때마다. **두 로그 그룹을 다 본다** (ai는 KAN-203):
 
 ```
-for group in /accentury/staging/backend /accentury/staging/ai; do
+for group in /accentury/prod/backend /accentury/prod/ai; do
   echo "== $group"
   aws logs filter-log-events --region ap-northeast-2 \
     --log-group-name "$group" --start-time $(( ($(date +%s) - 3600) * 1000 )) \
@@ -132,7 +132,7 @@ ai 그룹만 값으로 직접 훑는다 (값은 화면에 찍지 않는다):
 
 ```
 token=$(aws ssm get-parameter --region ap-northeast-2 \
-  --name /accentury/staging/ai/ACCENTURY_AI_INTERNAL_TOKEN \
+  --name /accentury/prod/ai/ACCENTURY_AI_INTERNAL_TOKEN \
   --with-decryption --query Parameter.Value --output text)
 # --region이 빠지면 기본 리전이 다른 노트북에서 값이 비고, 그러면 아래 검사가 공짜로 통과한다.
 # 못 읽은 것과 안 나온 것을 가르려고 먼저 확인한다 (값은 찍지 않는다).
@@ -140,7 +140,7 @@ token=$(aws ssm get-parameter --region ap-northeast-2 \
 
 # 토큰을 --filter-pattern으로 넘기지 않는다 - 명령줄은 ps로 다른 사용자에게도 보인다.
 # 환경 변수로 awk에 넘기고 여기서 센다.
-aws logs filter-log-events --region ap-northeast-2 --log-group-name /accentury/staging/ai \
+aws logs filter-log-events --region ap-northeast-2 --log-group-name /accentury/prod/ai \
   --start-time $(( ($(date +%s) - 3600) * 1000 )) --query 'events[].message' --output text \
   | TOKEN="$token" awk 'index($0, ENVIRON["TOKEN"]) { hit++ } END { print hit+0 "줄" }'
 unset token

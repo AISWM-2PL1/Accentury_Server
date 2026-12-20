@@ -1,6 +1,6 @@
 variable "env" {
   type        = string
-  description = "이 파이프라인을 소유한 환경 이름 (prod). 리소스 이름 접두사(accentury-{env}-ai-ami)에만 쓰고, 만들어지는 AMI는 두 환경이 함께 쓴다 (KAN-285)."
+  description = "이 파이프라인을 소유한 환경 이름 (prod). 리소스 이름 접두사(accentury-{env}-ai-ami)에만 쓰고, 만들어지는 AMI는 계정 자원이다 (KAN-285)."
 }
 
 variable "vpc_id" {
@@ -20,7 +20,7 @@ variable "instance_type" {
 
 variable "ssm_prefix" {
   type        = string
-  description = "이 환경의 SSM Parameter Store 경로 접두사 (/accentury/prod). 빌드가 {ssm_prefix}/IMAGE_TAG를 읽어 그 순간의 활성 태그를 AMI에 담는다 - 어느 태그를 구울지 tfvars에 적지 않는다 (KAN-285 결정, prod 활성 태그 하나를 두 환경이 공용)."
+  description = "이 환경의 SSM Parameter Store 경로 접두사 (/accentury/prod). 빌드가 {ssm_prefix}/IMAGE_TAG를 읽어 그 순간의 활성 태그를 AMI에 담는다 - 어느 태그를 구울지 tfvars에 적지 않는다 (KAN-285 결정, prod 활성 태그 하나를 굽는다)."
 
   validation {
     condition     = startswith(var.ssm_prefix, "/accentury/")

@@ -1,6 +1,6 @@
 variable "env" {
   type        = string
-  description = "환경 이름 (staging | prod)"
+  description = "환경 이름 (prod)"
 }
 
 variable "private_subnet_ids" {
@@ -31,5 +31,5 @@ variable "deletion_protection" {
 
 variable "skip_final_snapshot" {
   type        = bool
-  description = "삭제 시 최종 스냅샷 생략 여부 (staging true, prod false)"
+  description = "삭제 시 최종 스냅샷 생략 여부 (prod false)"
 }

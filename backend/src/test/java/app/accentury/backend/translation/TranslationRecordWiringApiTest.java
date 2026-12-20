@@ -43,7 +43,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * 번역 기록의 배선과 대체 ID 수명 (KAN-266, 명세서 §3.18) - 기록 버킷이 없는 배포(staging)의 동작, S3 저장 실패와 번역
+ * 번역 기록의 배선과 대체 ID 수명 (KAN-266, 명세서 §3.18) - 기록 버킷이 없는 환경의 동작, S3 저장 실패와 번역
  * 응답의 분리, 탈퇴 때 대응표 행 삭제.
  * <p>
  * 이 클래스는 기록 버킷 설정이 없다 - 그래서 컨텍스트에 {@link S3TranslationRecordStore}가 없고 서비스는

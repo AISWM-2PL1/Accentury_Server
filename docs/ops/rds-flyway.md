@@ -7,7 +7,7 @@
 - `../../infra/modules/network/main.tf` (`rds_from_backend`, `accentury-{env}-rds-sg`, `accentury-{env}-ai-sg`)
 - `../../infra/modules/data/main.tf` (RDS `accentury-{env}`, 사용자와 DB 이름 `accentury`, 관리형 마스터 시크릿)
 - `../../infra/modules/ai-host/ai-egress-guard.sh` (컨테이너에만 걸리는 egress 가드)
-- `../../infra/envs/{staging,prod}/outputs.tf` (`rds_endpoint`, `rds_master_user_secret_arn`, `ai_asg_name`)
+- `../../infra/envs/prod/outputs.tf` (`rds_endpoint`, `rds_master_user_secret_arn`, `ai_asg_name`)
 - `../../backend/src/main/resources/application.yml` (`spring.flyway`, `baseline-on-migrate` 주석), `../../backend/src/main/resources/db/migration/`
 - `../../.github/workflows/deploy.yml` (`rollback_backend`)
 
@@ -20,8 +20,6 @@ RDS SG는 backend-sg에서 오는 5432만 받고(`modules/network/main.tf`의 `r
 없다. 그래서 Flyway 이력 테이블을 손보는 일 같은 것이 생기면 아래 임시 통로를 열었다가 닫는다. 통로는 AI 호스트를 경유하는 SSM
 포트 포워딩이다. 호스트는 SSM 관리 대상이고 VPC 안에 있어 RDS에 닿을 수 있고, 호스트 iptables의 egress 가드는 컨테이너에만 걸려
 있어(`ai-egress-guard.sh`) 호스트 자신의 5432 연결은 막히지 않는다. ai-sg의 egress는 전부 열려 있다.
-
-staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. 먼저 켠다 ([teardown.md](teardown.md)의 "staging 끄기와 켜기").
 
 ## 임시 통로 열기 (환경당)
 
@@ -37,7 +35,7 @@ staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. �
 2. 값을 모은다. `rds_endpoint` 출력은 `host:port` 형태라 뒤의 포트를 뗀다.
 
    ```
-   ENV=staging   # 또는 prod
+   ENV=prod
    cd infra/envs/$ENV
    RDS_HOST=$(terraform output -raw rds_endpoint); RDS_HOST=${RDS_HOST%:*}
    SECRET_ARN=$(terraform output -raw rds_master_user_secret_arn)
@@ -88,8 +86,8 @@ staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. �
 
 ## Flyway 지금 상태
 
-- 두 환경의 이력은 KAN-220 재베이스라인으로 `V1 | BASELINE` 한 행에서 다시 시작했고, 그 뒤 `V2`부터 쌓인다 (지금 레포에는
-  `V1__baseline.sql`과 `V2`~`V19`가 있다).
+- prod 이력은 KAN-220 재베이스라인으로 `V1 | BASELINE` 한 행에서 다시 시작했고, 그 뒤 `V2`부터 쌓인다 (지금 레포에는
+  `V1__baseline.sql`과 `V2`~`V23`이 있다).
 - `application.yml`에 `baseline-on-migrate`가 **없다.** 재베이스라인 중인 이미지에만 `baseline-on-migrate: true`와
   `baseline-version: 1`을 켜고, 끝나면 다시 지운다. 남겨 두면 이력 없는 비어 있지 않은 DB를 조용히 V1 적용 상태로 간주하는
   부작용만 남는다 (Flyway 기본값은 실패).
@@ -102,7 +100,7 @@ staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. �
 같은 SQL 세션에서 사람이 한다. 이력 표는 지우지 않고 이름을 바꿔 두므로, 실패해도 이름을 되돌리면 구 이미지가 다시 기동한다.
 
 아래 SQL은 KAN-220 때의 형태를 일반화한 것이다. `<KEEP>`은 새 V1에 남기는 정의 버전, `<TAG>`는 이번 작업 티켓 이름(예: `kan999`)
-이다. KAN-220 이후 V2~V19에서 테이블이 늘었으므로(계정, 학습, 번역, 기록 등) **다음 재베이스라인 전에 지울 행과 이름을 바꿀
+이다. KAN-220 이후 V2~V23에서 테이블이 늘었으므로(계정, 학습, 번역, 기록 등) **다음 재베이스라인 전에 지울 행과 이름을 바꿀
 제약과 인덱스 목록을 지금 스키마로 다시 확인한다.** 순서가 중요하다.
 
 1. `PUT /admin/v0/active-version`으로 `<KEEP>`을 활성으로 바꾼다 (이미 활성이면 건너뛴다).
@@ -116,9 +114,8 @@ staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. �
    where test_version <> '<KEEP>' and expires_at > now() group by 1;
    ```
 
-3. (prod만) 수동 스냅샷을 하나 남긴다. 이름 되돌리기가 1순위 복구 경로라 스냅샷은 그것마저 못 쓸 때의 마지막 수단이고, staging은
-   데이터가 버려도 되는 것이라 생략한다. 스냅샷이 `available`이 될 때까지 기다린 뒤 4단계로 간다 (수 분). RDS 식별자는
-   `accentury-prod`다.
+3. 수동 스냅샷을 하나 남긴다. 이름 되돌리기가 1순위 복구 경로라 스냅샷은 그것마저 못 쓸 때의 마지막 수단이다. 스냅샷이
+   `available`이 될 때까지 기다린 뒤 4단계로 간다 (수 분). RDS 식별자는 `accentury-prod`다.
 
    ```
    SNAP="<TAG>-before-rebaseline-$(date +%Y%m%d%H%M)"
@@ -152,8 +149,9 @@ staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. �
    commit;
    ```
 
-5. 곧바로 `baseline-on-migrate`를 켠 새 이미지를 배포한다 (staging은 Dev 병합의 Image Deploy, prod는 Release 승격과 environment
-   승인). 기동 로그에서 `Successfully baselined schema with version: 1`을 확인하고,
+5. 곧바로 `baseline-on-migrate`를 켠 새 이미지를 배포한다 (Release 승격과 prod environment 승인). 그 이미지는 4단계 전에
+   Dev 병합으로 빌드와 러너 검증(`verified-<sha>`)을 마쳐 두고, Release 실행이 승인을 기다리는 동안 4단계를 넣은 뒤 바로
+   승인한다. 기동 로그에서 `Successfully baselined schema with version: 1`을 확인하고,
    `select version, type, success from flyway_schema_history`가 `1 | BASELINE | t` 한 행이면 성공이다.
 6. 스모크(`scripts/e2e_smoke.py`)와 `GET /admin/v0/test-definitions`(`<KEEP>` 1건, 활성)로 확인한 뒤 백업 표 둘을 지우고 통로를
    닫는다. 백업 표를 남겨 두면 다음 재베이스라인이나 스키마 대조에서 정체 모를 표로 보인다.
@@ -162,7 +160,7 @@ staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. �
    drop table flyway_schema_history_<TAG>_backup, test_definition_<TAG>_backup;
    ```
 
-7. 두 환경 전환이 끝나면 `baseline-on-migrate`와 `baseline-version`을 다시 지운다.
+7. 전환이 끝나면 `baseline-on-migrate`와 `baseline-version`을 다시 지운다.
 
 ## 새 이미지가 기동하지 못하면 (복구 경로)
 
@@ -197,7 +195,7 @@ staging이 꺼져 있으면 AI 호스트가 0대라 통로를 열 수 없다. �
 - 구 정의를 지우면 `previous_test_version`이 null이라 활성 버전 롤백 호출이 409를 낸다. 되돌릴 정의도 없다. 최초 발행 때와 같은
   상태다.
 - `baseline-on-migrate`는 이력 테이블이 없고 스키마가 비어 있지 않은 DB를 조용히 V1 적용 상태로 간주한다. 전환 중인 이미지에만 켜
-  두고, 두 환경 전환이 끝나면 지운다.
+  두고, 전환이 끝나면 지운다.
 - **V8 이후 구 이미지 롤백 금지(KAN-200, 재베이스라인 전 번호 기준)는 그대로다.** 재베이스라인 뒤에는 옛 마이그레이션을 아는 이미지도 이력이 없어 기동하지 못한다.
 - **V22(KAN-360) 뒤 시간 초과 답안 행이 생기면 V22 이전 이미지로 롤백 금지다.** V22는 `word_attempt_answer.choice_id`의 NOT NULL을
   풀고, 새 앱이 보낸 시간 초과 답안은 이 열이 null인 행으로 남는다. 옛 이미지의 세트 완료는 답안 행의 보기를 늘 있다고 보고 찾으므로,

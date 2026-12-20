@@ -37,7 +37,7 @@ import java.util.concurrent.TimeUnit;
  * <ul>
  *   <li>IP 축(세션 생성, 업로드)은 WAF의 rate 규칙(KAN-149)이 엣지에서 한 번 더 막는다 -
  *       CloudFront 앞이라 태스크 수와 무관하다. 단 WAF가 Block 모드일 때 성립하는 수용이다.
- *       두 환경 모두 Block이다({@code waf_enforce = true}, staging KAN-169, prod KAN-171).
+ *       prod는 Block이다({@code waf_enforce = true}, KAN-171).
  *       AUTH 축은 {@code rate-limit-auth}가 보완한다 (KAN-244) - 로그인은 요청마다 외부 IdP를 불러
  *       태스크 수만큼 풀린 한도가 곧 IdP 쿼터 소진으로 이어지므로, 그 규칙은 다른 rate 규칙과 달리
  *       backend 한도보다 낮게 둬 엣지에서 먼저 자른다.</li>

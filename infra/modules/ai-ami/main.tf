@@ -1,11 +1,11 @@
 # AI 호스트 AMI 사전 적재 파이프라인 (KAN-285). EC2 Image Builder가 최신 AL2023 위에 docker, compose 플러그인,
 # 그 순간의 활성 accentury/ai 이미지를 깔아 AMI로 남긴다. ai 호스트의 첫 부팅(2026-10-14 prod 실측 3분 22초)에서
 # docker 설치 40초와 이미지 pull 1분 53초가 매번 같은 일이라 미리 해 두는 것이다. 구운 AMI는 지금 쓰지 않는다(KAN-285 실측에서
-# 미채택, docs/ops/ai-host.md "사전 적재 AMI는 쓰지 않는다 (KAN-285)"). 다시 쓰게 되면 두 환경 tfvars ai_ami_id에 적는다 - 파이프라인은 AMI ID를 Terraform에 돌려주지 않는다.
+# 미채택, docs/ops/ai-host.md "사전 적재 AMI는 쓰지 않는다 (KAN-285)"). 다시 쓰게 되면 tfvars ai_ami_id에 적는다 - 파이프라인은 AMI ID를 Terraform에 돌려주지 않는다.
 # 돌려받아 자동으로 쓰면 빌드가 끝날 때마다 손대지 않은 plan에 인스턴스 교체가 끼어들기 때문이다 (KAN-246과 같은 이유).
 #
 # 파이프라인은 prod 스택이 가진다 (tfvars ai_ami_pipeline_enabled). 계정에 기본 VPC가 없어 빌드 인스턴스를 띄울
-# 서브넷이 필요한데, 환경 스택 밖(bootstrap)에는 VPC가 없다. 만든 AMI는 계정 자원이라 staging을 부수고 다시 지어도
+# 서브넷이 필요한데, 환경 스택 밖(bootstrap)에는 VPC가 없다. 만든 AMI는 계정 자원이라 환경 스택을 부수고 다시 지어도
 # 남는다. 일정(schedule)은 없다 - 수동 실행이다. 모델 가중치 레이어가 태그 간에 공유돼(2026-10-14 실측, 4.19GB 중
 # 큰 레이어 전부 같고 코드 쪽 약 66MB만 다르다) 배포마다 굽지 않아도 pull이 그 66MB로 끝난다. 다시 굽는 때는
 # 월 1회 OS 갱신(KAN-246)과 모델 가중치가 바뀐 뒤다.
@@ -76,7 +76,7 @@ data "aws_iam_policy_document" "build" {
   }
 
   # AmazonSSMManagedInstanceCore가 ssm:GetParameter와 GetParameters를 리소스 *에 허용한다 (2026-10-14 정책 문서 확인,
-  # Codex 리뷰 P2). 위 Allow만으로는 경계가 서지 않는다 - 빌드 인스턴스에서 도는 코드가 두 환경의 내부 호출 토큰,
+  # Codex 리뷰 P2). 위 Allow만으로는 경계가 서지 않는다 - 빌드 인스턴스에서 도는 코드가 모든 환경의 내부 호출 토큰,
   # 관리자 토큰, JWT 시크릿 같은 /accentury/* 파라미터를 전부 읽을 수 있다. Deny는 Allow를 이기므로 IMAGE_TAG 하나를
   # 뺀 모든 파라미터 읽기를 막는다. 이 빌드에 쓰는 Image Builder 컴포넌트와 SSM 문서는 {{ssm:...}} 파라미터 참조를 쓰지
   # 않아 빌드에 영향이 없다 - 있다면 빌드가 AccessDenied로 시끄럽게 실패한다. 액션은 ssm:GetParameter* 하나로 적는다
@@ -228,7 +228,7 @@ resource "aws_imagebuilder_infrastructure_configuration" "ai" {
 
 resource "aws_imagebuilder_distribution_configuration" "ai" {
   name        = local.name
-  description = "AMI for the AI host ASG, shared by staging and prod (KAN-285)"
+  description = "AMI for the AI host ASG (KAN-285)"
 
   distribution {
     region = data.aws_region.current.region
@@ -237,7 +237,7 @@ resource "aws_imagebuilder_distribution_configuration" "ai" {
       # 이름의 날짜가 곧 빌드 시각이다 - tfvars ai_ami_id 옆 주석에 이 이름을 적는다 (KAN-246 절차와 같다).
       name = "accentury-ai-host-{{ imagebuilder:buildDate }}"
 
-      # AMI는 두 환경이 함께 쓰는 계정 자원이라 env 태그가 shared다 (bootstrap 스택과 같은 규약, KAN-35 비용 태그).
+      # AMI는 계정 자원이라 env 태그가 shared다 (bootstrap 스택과 같은 규약, KAN-35 비용 태그).
       ami_tags = {
         Name           = "accentury-ai-host"
         env            = "shared"
@@ -257,7 +257,7 @@ resource "aws_imagebuilder_image_pipeline" "ai" {
   distribution_configuration_arn   = aws_imagebuilder_distribution_configuration.ai.arn
   status                           = "ENABLED"
 
-  # 이미지 테스트는 AMI로 인스턴스를 하나 더 띄워 SSM 연결만 본다 - 그 확인은 staging instance refresh가 대신한다.
+  # 이미지 테스트는 AMI로 인스턴스를 하나 더 띄워 SSM 연결만 본다 - 그 확인은 instance refresh 때의 기동 확인이 대신한다.
   # 끄면 빌드가 약 5분 짧다.
   image_tests_configuration {
     image_tests_enabled = false

@@ -36,7 +36,7 @@ class ParseKeyTest(unittest.TestCase):
         self.assertEqual(parse_key("prod/_no-audio/SEOUL/gn/s_1/w1/a.json", "prod"), ("SEOUL", "gn", "s_1", "w1", True))
 
     def test_other_env_learning_and_malformed_keys_are_skipped(self):
-        self.assertIsNone(parse_key("staging/SEOUL/gn/s_1/v1/a.wav", "prod"))
+        self.assertIsNone(parse_key("other/SEOUL/gn/s_1/v1/a.wav", "prod"))
         self.assertIsNone(parse_key("prod/_learning/SEOUL/gn/s_1/v1/a.wav", "prod"))
         self.assertIsNone(parse_key("prod/SEOUL/gn/s_1/a.wav", "prod"))
         self.assertIsNone(parse_key("prod/SEOUL/gn/x_1/v1/a.wav", "prod"))
@@ -79,7 +79,7 @@ class ReportTest(unittest.TestCase):
             + consented("s_morning", SEVEN, t(13, 9))                            # 오늘, 구간 밖
             + consented("s_old", ["v1", "v2", "v3"], t(7, 15), version="gn-2026.10.1")  # 옛 버전은 3개면 완주
             + consented("s_later", SEVEN, t(13, 14, 0, ))                        # 발송 시각 이후 시작 - 어디에도 안 셈
-            + [("staging/SEOUL/gn-2026.10.2/s_stg/v1/a.wav", t(13, 13))]
+            + [("other/SEOUL/gn-2026.10.2/s_other/v1/a.wav", t(13, 13))]
         )
         self.msg = report(self.objs, "prod", "prod", t(13, 14, 0))
         self.text = self.msg["content"]["description"]

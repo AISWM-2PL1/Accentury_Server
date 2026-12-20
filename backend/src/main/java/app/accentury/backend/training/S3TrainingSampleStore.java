@@ -27,7 +27,7 @@ import java.util.Map;
  * 없는 WAV를 찾는다. 단어 답안의 정오도 같은 트리에 JSON 하나로 쓴다 ({@link VocabAnswerSampleStore}, KAN-276).
  * <p>
  * 키는 {@code <env>/<region>/<testVersion>/<sessionId>/<itemId>/<analysisJobId>.wav|.json}이다. 첫 조각은
- * 환경 접두({@code staging}, {@code prod})다 - 두 환경이 음성 전용 버킷 하나를 나눠 쓰고, 태스크 역할은 자기
+ * 환경 접두(예: {@code prod})다 - 음성 전용 버킷은 계정에 하나이고, 태스크 역할은 자기
  * 접두에만 쓸 수 있다. 다음 조각이 지역이라 지역별 데이터셋을 접두 나열 한 번으로 뽑고, 재녹음은 같은 문항에 새 분석 작업을 만들므로
  * 작업 ID가 키에 있어 덮어쓰지 않는다. WAV를 먼저 올리고 JSON을 나중에 올린다 - JSON이 있는데 WAV가
  * 없는 반쪽 샘플보다 WAV만 있고 JSON이 없는 쪽이 학습 데이터로 골라내기 쉽다(메타 없는 WAV는 버린다).

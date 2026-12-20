@@ -1,7 +1,8 @@
 # ECR 리포지토리 3개. 배포용 2개(KAN-124)와 실모델 베이스 이미지용 1개(KAN-173).
 #
-# 환경 스택(envs/*)이 아니라 여기 있는 이유: staging과 prod가 같은 리포지토리의 같은 SHA
-# 태그를 승격 모델로 나눠 쓴다 (KAN-128). 환경별 state에 넣으면 소유자가 둘이 된다.
+# 환경 스택(envs/*)이 아니라 여기 있는 이유: 이미지는 환경이 아니라 계정에 속한다. 빌드가 만든 SHA 태그를
+# 검증 뒤 그대로 승격하고(KAN-128, KAN-376), 환경이 늘어도 같은 리포지토리를 나눠 쓴다. 환경별 state에 넣으면
+# 소유자가 여럿이 된다.
 #
 # accentury/backend와 accentury/ai는 옛 계정에서 KAN-120이 콘솔로 먼저 만들고 import 블록으로
 # state에 흡수했다. 2026-12 계정 이전(KAN-373) 뒤에는 세 리포지토리 모두 이 코드가 처음 만들므로
@@ -36,7 +37,7 @@ resource "aws_ecr_repository" "this" {
     encryption_type = "AES256"
   }
 
-  # 리포지토리가 사라지면 두 환경의 롤백 대상이 함께 사라진다.
+  # 리포지토리가 사라지면 prod의 롤백 대상이 함께 사라진다.
   lifecycle {
     prevent_destroy = true
   }

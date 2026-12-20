@@ -11,7 +11,7 @@ resource "aws_iam_openid_connect_provider" "github" {
   url            = "https://token.actions.githubusercontent.com"
   client_id_list = ["sts.amazonaws.com"]
 
-  # 지우면 두 환경의 배포 역할이 한꺼번에 신뢰 대상을 잃는다.
+  # 지우면 모든 환경의 배포 역할이 한꺼번에 신뢰 대상을 잃는다.
   lifecycle {
     prevent_destroy = true
   }

@@ -19,7 +19,7 @@ import java.util.Optional;
  * 저장된 후기를 슬랙 채널로 올린다 (KAN-211 2단계, 2026-09-15 결정).
  * <p>
  * 개발팀이 후기를 읽는 곳은 슬랙 채널 하나({@code #feedback})다. 무료 플랜이라 수단은 Incoming
- * Webhook 하나이고, staging과 prod가 채널을 나누지 않는다 - 구분은 메시지 머리의 환경 라벨이
+ * Webhook 하나이고, 환경마다 채널을 나누지 않는다 - 구분은 메시지 머리의 환경 라벨이
  * 한다.
  * <p>
  * <b>슬랙은 부수 기능이다.</b> 본체는 후기 저장(1단계)이고, 슬랙이 죽어도 URL이 없어도 API는
@@ -153,7 +153,7 @@ public class FeedbackSlackNotifier {
     /**
      * 메시지 머리에 붙는 환경 라벨 - 결과 URL({@code accentury.result.web-test-url})의 호스트다.
      * <p>
-     * staging과 prod가 같은 {@code deploy} 프로파일을 쓰므로(KAN-140) 프로파일로는 구분이 안 되고,
+     * 배포된 환경은 모두 같은 {@code deploy} 프로파일을 쓰므로(KAN-140) 프로파일로는 구분이 안 되고,
      * 결과 URL은 이미 환경마다 다른 값이 SSM으로 주입된다 - 환경 이름 파라미터를 하나 더 만들면
      * 그것과 도메인이 어긋날 자리만 생긴다. 값이 없거나 호스트를 못 읽으면 로컬로 본다.
      */

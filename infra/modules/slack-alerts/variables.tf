@@ -1,6 +1,6 @@
 variable "env" {
   type        = string
-  description = "staging 또는 prod. 이름 접두와 메시지 머리 라벨, 리포트가 세는 음성 버킷 접두에 쓴다."
+  description = "환경 이름 (prod). 이름 접두와 메시지 머리 라벨, 리포트가 세는 음성 버킷 접두에 쓴다."
 }
 
 variable "slack_team_id" {
@@ -10,7 +10,7 @@ variable "slack_team_id" {
 
 variable "infra_alerts_channel_id" {
   type        = string
-  description = "#infra-alerts 채널 ID (C로 시작). 두 환경이 같은 채널을 쓰고 메시지 머리의 [env]로 구분한다."
+  description = "#infra-alerts 채널 ID (C로 시작). 환경이 늘어도 같은 채널을 쓰고 메시지 머리의 [env]로 구분한다."
 }
 
 variable "daily_user_channel_id" {

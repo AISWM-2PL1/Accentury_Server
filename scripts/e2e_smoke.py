@@ -569,7 +569,7 @@ def create_session(client: Client, synthetic_key: Optional[str]) -> Session:
 
     ``synthetic_key``가 있으면 이 세션을 합성 트래픽으로 표시한다 (KAN-138). 표시는 여기
     한 번뿐이고, 이 세션의 응시와 완주는 익명 집계(KAN-106)에서 실사용자와 다른 행에 쌓인다.
-    표시 없이 staging이나 prod를 두드리면 스모크 1회가 완주율과 등급 분포를 영구히 흔든다 -
+    표시 없이 prod를 두드리면 스모크 1회가 완주율과 등급 분포를 영구히 흔든다 -
     일자 합계라 나중에 빼낼 수도 없다.
     """
     headers = {ADMIN_TOKEN_HEADER: synthetic_key} if synthetic_key else None
@@ -1036,7 +1036,7 @@ def verify_traffic_separation(
 ) -> None:
     """스모크가 만든 응시와 완주가 합성 쪽에만 쌓였는지 확인한다.
 
-    실사용자 쪽을 등호로 못박는 것은 로컬뿐이다 - staging과 prod에는 진짜 사용자가 동시에
+    실사용자 쪽을 등호로 못박는 것은 로컬뿐이다 - prod에는 진짜 사용자가 동시에
     들어올 수 있어, 그쪽 증가를 0이라고 우기면 남의 트래픽 때문에 스모크가 실패한다.
     로컬은 이 스크립트 말고 아무도 두드리지 않으므로 등호가 성립하고, 표시가 통째로
     듣지 않는 회귀는 거기서 걸린다.
@@ -1226,7 +1226,7 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         epilog=__doc__,
     )
     parser.add_argument("--base-url", required=True,
-                        help="대상 BE 주소 (예: http://127.0.0.1:8080, https://api.staging.accentury.app)")
+                        help="대상 BE 주소 (예: http://127.0.0.1:8080, https://accentury.app)")
     parser.add_argument("--timeout", type=float, default=DEFAULT_REQUEST_TIMEOUT,
                         help="요청 하나의 상한(초). 기본 %.0f" % DEFAULT_REQUEST_TIMEOUT)
     parser.add_argument("--analysis-timeout", type=float, default=DEFAULT_ANALYSIS_TIMEOUT,

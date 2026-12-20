@@ -26,7 +26,7 @@ provider "aws" {
     tags = {
       project    = "accentury"
       managed-by = "terraform"
-      # 두 환경이 공유하는 계정 단위 리소스라 env를 특정할 수 없다 (KAN-35 비용 태그).
+      # 환경이 공유하는 계정 단위 리소스라 env를 특정할 수 없다 (KAN-35 비용 태그).
       env = "shared"
     }
   }
@@ -38,7 +38,7 @@ resource "aws_s3_bucket" "tfstate" {
   bucket = "accentury-tfstate-${data.aws_caller_identity.current.account_id}"
 
   # state 파일에는 리소스 식별자와 일부 민감값이 들어간다. 실수로 destroy에
-  # 쓸려 나가면 두 환경의 state가 통째로 사라지므로 코드 수준에서 막는다.
+  # 쓸려 나가면 모든 환경의 state가 통째로 사라지므로 코드 수준에서 막는다.
   lifecycle {
     prevent_destroy = true
   }

@@ -1,10 +1,10 @@
 variable "env" {
   type        = string
-  description = "환경 이름 (staging | prod)"
+  description = "환경 이름 (prod)"
 
   validation {
-    condition     = contains(["staging", "prod"], var.env)
-    error_message = "env는 staging 또는 prod여야 합니다."
+    condition     = contains(["prod"], var.env)
+    error_message = "env는 prod여야 합니다."
   }
 }
 
@@ -45,7 +45,7 @@ variable "private_subnet_cidrs" {
 
 variable "private_zone_name" {
   type        = string
-  description = "backend -> ai 내부 호출용 Route 53 프라이빗 호스팅 영역 이름 (KAN-36). 두 환경이 같은 값이다 - VPC별로 풀린다."
+  description = "backend -> ai 내부 호출용 Route 53 프라이빗 호스팅 영역 이름 (KAN-36). 환경 공통 값이다 - VPC별로 풀린다."
   default     = "accentury.internal"
 
   validation {

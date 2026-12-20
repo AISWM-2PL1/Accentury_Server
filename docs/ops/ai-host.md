@@ -9,7 +9,7 @@ ai 컨테이너가 도는 전용 EC2(1대 고정 ASG)의 구성, 부팅, 이름 
 - [`infra/modules/ai-ami/`](../../infra/modules/ai-ami) - 사전 적재 AMI 파이프라인 (미채택, prod 스택이 소유)
 - [`infra/modules/config/main.tf`](../../infra/modules/config/main.tf) - 분석 시간 예산 파라미터
 - [`infra/modules/monitoring/`](../../infra/modules/monitoring) - `ai-unhealthy`, `ai-disk-high`, `ai-mem-high`
-- [`infra/envs/staging/terraform.tfvars`](../../infra/envs/staging/terraform.tfvars), [`infra/envs/prod/terraform.tfvars`](../../infra/envs/prod/terraform.tfvars) - `ai_instance_type`, `ai_ami_id`, `ai_root_volume_size`, `ai_ami_pipeline_enabled`
+- [`infra/envs/prod/terraform.tfvars`](../../infra/envs/prod/terraform.tfvars) - `ai_instance_type`, `ai_ami_id`, `ai_root_volume_size`, `ai_ami_pipeline_enabled`
 - [`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml) - `reload_host`, "ASG 프로세스 정리" 스텝
 - `backend/src/main/java/.../RestAiAnalysisClient.java`, `AnalysisDispatchConfig.java`, [`ai/app/track1.py`](../../ai/app/track1.py), [`ai/app/config.py`](../../ai/app/config.py)
 
@@ -20,8 +20,8 @@ ai 컨테이너가 도는 전용 EC2(1대 고정 ASG)의 구성, 부팅, 이름 
 ai 호스트는 무상태이고 1대로 고정된 ASG다 (KAN-381). `modules/ai-host`의 첫 부팅 user_data가 docker와 compose
 플러그인을 깔고(AMI에 이미 있으면 건너뛴다), 운영 compose 파일(`modules/ai-host/docker-compose.ai.yml`, 호스트에서는
 `/opt/accentury/docker-compose.yml`)과 스크립트 3개(`accentury-up.sh`, `ai-egress-guard.sh`, `ai-health-metric.sh`)를
-**부팅 자산 버킷에서 내려받은 뒤**(아래 "부팅 자산 버킷") systemd 유닛 `accentury.service`를 놓는다. 두 환경의 호스트
-구성은 완전히 같고, 환경별 값은 전부 SSM Parameter Store에서 온다.
+**부팅 자산 버킷에서 내려받은 뒤**(아래 "부팅 자산 버킷") systemd 유닛 `accentury.service`를 놓는다. 호스트 구성에는
+환경 값이 없고, 환경별 값은 전부 SSM Parameter Store에서 온다.
 
 compose 파일이나 스크립트를 고치면 user_data가 바뀌어 **인스턴스가 교체된다** (시작 템플릿 새 버전 + ASG instance
 refresh). 그래도 되는 이유가 무상태다. 교체는 새 인스턴스가 준비되고 이름을 넘겨받은 뒤에 옛 인스턴스를 종료하는
@@ -35,7 +35,7 @@ backend는 이 호스트에 없다. KAN-165 전의 backend 호스트(`accentury-
 
 | | ai 호스트 `accentury-{env}-ai` |
 | --- | --- |
-| 인스턴스 | ASG 1대 고정 (KAN-381), `c7i.large`(vCPU 2, 메모리 4GiB) 두 환경 동일 (tfvars `ai_instance_type`). 메모리를 이 컨테이너 혼자 쓴다 (Whisper small 이미지 RSS 최대 2.62GiB, KAN-364) |
+| 인스턴스 | ASG 1대 고정 (KAN-381), `c7i.large`(vCPU 2, 메모리 4GiB) (tfvars `ai_instance_type`). 메모리를 이 컨테이너 혼자 쓴다 (Whisper small 이미지 RSS 최대 2.62GiB, KAN-364) |
 | 루트 볼륨 | 40GiB gp3 암호화 (tfvars `ai_root_volume_size`). 이미지 약 6GB x 2 공존 + pull 임시 공간 |
 | 컨테이너 메모리 상한 | `mem_limit: 3g`. 호스트 3.73GiB에서 OS와 에이전트 몫을 뺀 값이다. 근거는 `docker-compose.ai.yml` 주석 |
 | 보안 그룹 | ai-sg (backend-sg만 8000, KAN-381) |
@@ -244,7 +244,9 @@ compose 파일과 스크립트 3개, 네 파일은 `accentury-{env}-ai-boot-{계
 
 AI 호스트의 OS(AL2023)는 tfvars `ai_ami_id`에 적힌 AMI 그대로다. 인스턴스 안에서 `dnf update`를 돌리지 않으므로 커널,
 glibc, OpenSSL의 보안 업데이트는 **AMI를 바꿔 인스턴스를 교체해야** 들어온다. docker는 user_data가 첫 부팅에 그 AMI의
-저장소 버전으로 깔기 때문에 함께 올라간다. **월 1회, staging을 먼저 하고 확인한 뒤 prod를 한다.** Dependabot의 월 1회
+저장소 버전으로 깔기 때문에 함께 올라간다. **월 1회, 사용자가 적은 시간에 prod에서 한다.** 먼저 띄워 볼 환경이 따로 없어
+교체 순서가 안전장치다. 새 인스턴스는 모델을 올리고 health 200을 낸 뒤에야 InService가 되고 옛 인스턴스는 그다음에 종료되므로,
+새 AMI에서 준비되지 못하면 refresh가 실패한 채 옛 인스턴스가 계속 받는다 (아래 "교체는 무중단이다"와 주의 표). Dependabot의 월 1회
 갱신 PR(`.github/dependabot.yml`)과 같은 주기다. 넣는 값은 **맨 AL2023 AMI**다 (사전 적재 AMI는 쓰지 않는다, 아래).
 
 ```
@@ -253,9 +255,9 @@ ami=$(aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-a
   --query Parameter.Value --output text)
 aws ec2 describe-images --image-ids "$ami" --query 'Images[0].[ImageId,Name]' --output text
 
-# 2. envs/staging/terraform.tfvars의 ai_ami_id와 그 위 주석의 이름을 바꾸고 plan을 본다.
+# 2. envs/prod/terraform.tfvars의 ai_ami_id와 그 위 주석의 이름을 바꾸고 plan을 본다.
 #    변경은 2건이어야 한다 - 시작 템플릿의 image_id, 그리고 그 새 버전 번호를 따라가는 ASG의 launch_template.version
-cd infra/envs/staging && terraform plan
+cd infra/envs/prod && terraform plan
 
 # 3. apply. 교체가 끝날 때까지 기다린다 (약 7분)
 terraform apply
@@ -266,7 +268,7 @@ aws autoscaling describe-instance-refreshes --auto-scaling-group-name "$(terrafo
 aws ec2 describe-instances --filters "Name=tag:Name,Values=$(terraform output -raw ai_asg_name)" \
   "Name=instance-state-name,Values=running" --query 'Reservations[].Instances[].[InstanceId,ImageId,LaunchTime]' --output text
 
-# 5. 스모크 한 바퀴(secrets-ssm.md의 "원격 스모크 수동 실행")를 돌린 뒤 prod에서 1~4를 되풀이한다
+# 5. 스모크 한 바퀴(secrets-ssm.md의 "원격 스모크 수동 실행")를 돌린다.
 ```
 
 **교체는 무중단이다.** instance refresh가 `min_healthy_percentage = 100`, `max_healthy_percentage = 200`이라 새
@@ -277,18 +279,18 @@ aws ec2 describe-instances --filters "Name=tag:Name,Values=$(terraform output -r
 | 주의 | 이유 |
 | --- | --- |
 | 배포 파이프라인이 도는 동안에는 하지 않는다 | reload가 ASG 프로세스를 멈추므로 refresh가 시작되지 않거나 취소된다 (위 "배포 시 순차 reload"). |
-| AL2023 x86_64 AMI만 넣는다 | user_data가 dnf와 루트 디바이스 `/dev/xvda`를 전제한다. 파라미터 이름의 `kernel-default`가 가리키는 커널 계열이 바뀌면(AMI 이름의 `kernel-6.x`) staging에서 스모크를 반드시 본다. |
+| AL2023 x86_64 AMI만 넣는다 | user_data가 dnf와 루트 디바이스 `/dev/xvda`를 전제한다. 파라미터 이름의 `kernel-default`가 가리키는 커널 계열이 바뀌면(AMI 이름의 `kernel-6.x`) 교체 뒤 스모크와 ai 컨테이너 로그를 반드시 본다. |
 | 되돌리려면 `ai_ami_id`를 옛 값으로 바꿔 다시 apply한다 | 옛 AMI는 지원 종료(DeprecationTime) 뒤에도 ID로는 시작할 수 있다. 같은 무중단 교체가 한 번 더 돈다. |
 | 새 인스턴스가 준비되지 못하면 refresh가 실패하고 옛 인스턴스가 남는다 | 훅 제한(900초) 안에 완료하지 못한 새 인스턴스는 ABANDON으로 버려지고, ASG가 1시간 동안 다시 시도한 뒤 refresh를 실패로 끝낸다. 먼저 띄우는 순서라 그동안 서비스는 옛 인스턴스로 이어진다. 원인은 새 인스턴스의 `/var/log/cloud-init-output.log`, `journalctl -u accentury-ai-health`, ai 컨테이너 로그를 본다. |
 
 ### 사전 적재 AMI는 쓰지 않는다 (KAN-285)
 
 EC2 Image Builder로 docker와 ai 이미지를 미리 넣은 AMI(`modules/ai-ami`)는 EBS 지연 로딩 때문에 부팅이 더 느리고
-불규칙해 **두 환경 tfvars에 넣지 않는다.** 실측은 history의 KAN-285 항목, 판단 근거는 decisions에 있다. 지연 로딩을
+불규칙해 **tfvars에 넣지 않는다.** 실측은 history의 KAN-285 항목, 판단 근거는 decisions에 있다. 지연 로딩을
 넘는 길은 Fast Snapshot Restore뿐이고 쓰지 않기로 했다.
 
 남은 것은 `modules/ai-ami`(파이프라인, 레시피, 빌드 역할과 SG - prod 스택, tfvars `ai_ami_pipeline_enabled`)와 user_data의
-"있으면 건너뛰기"(docker, compose 버전 검사)다. 파이프라인은 2026-12 새 계정 이전(KAN-372 비용 점검)부터 두 환경 모두 꺼 두었다.
+"있으면 건너뛰기"(docker, compose 버전 검사)다. 파이프라인은 2026-12 새 계정 이전(KAN-372 비용 점검)부터 꺼 두었다.
 FSR을 켜 보거나 가중치를 이미지 밖으로 빼는 날 prod tfvars의 `ai_ami_pipeline_enabled`를 true로 apply해 다시 쓸 수 있다.
 켠 동안의 비용은 구운 AMI의 스냅샷(20GiB, 월 1달러 미만)뿐이다 - 되돌림용으로 하나 두고 그 전 것은 등록 해제한다. 다시 false로
 apply하면 파이프라인만 지워지고 AMI는 남는다.
@@ -301,7 +303,7 @@ apply하면 파이프라인만 지워지고 AMI는 남는다.
 | 빌드 인스턴스 | ai 호스트와 같은 타입(tfvars `ai_instance_type`, 지금 c7i.large), prod 퍼블릭 서브넷, 전용 SG(인바운드 없음, 아웃바운드 443만), IMDSv2, 실패 시 종료. `resource_tags`에 `Name`은 예약 키라 못 넣는다 |
 | 빌드 역할 | SSM 코어 + Image Builder 관리형 + ECR 읽기 + `IMAGE_TAG` 1개, 그 밖의 파라미터 읽기는 명시 Deny. `AmazonSSMManagedInstanceCore`가 `ssm:GetParameter`를 `*`에 허용하므로 Allow를 좁히는 것만으로는 경계가 서지 않는다. ai 호스트 역할도 같은 Deny를 둔다 (위 "호스트 사양") |
 | 루트 볼륨 | 20GiB gp3 암호화 - 호스트 시작 템플릿(40GiB)보다 작아야 띄울 수 있다 |
-| 이미지 테스트 | 끔 (staging instance refresh가 대신한다) |
+| 이미지 테스트 | 끔 (instance refresh가 대신한다. 새 인스턴스는 health 200을 내야 InService가 된다) |
 | 버전 | `recipe_version`(1.0.0). component.yml이나 레시피 인자를 바꾸면 올린다 - 같은 이름과 버전의 레시피는 다시 못 만든다 |
 
 ## 분석 시간 예산 (KAN-172 확정)

@@ -76,8 +76,8 @@ public class TestSession implements Persistable<String> {
     private @Nullable String campaignToken;
 
     /**
-     * 응시자의 출신(모어 사투리) 지역 코드 (KAN-201, {@link Region}) - staging 학습 데이터 객체 키의
-     * 첫 조각이다. 광역 단위 하나라 개인을 좁히지 않는다. 보내지 않은 세션(앱, prod 웹)은 null이고
+     * 응시자의 출신(모어 사투리) 지역 코드 (KAN-201, {@link Region}) - 음성 저장 객체 키에서
+     * 환경 접두 다음 조각이다. 광역 단위 하나라 개인을 좁히지 않는다. 보내지 않은 세션(앱, prod 웹)은 null이고
      * 저장 쪽이 {@code UNKNOWN}으로 읽는다.
      */
     @Column(length = 16)

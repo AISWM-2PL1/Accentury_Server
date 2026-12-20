@@ -243,14 +243,16 @@ c7i.large에서 실발화 100건을 잰 값입니다. 시간은 초, 메모리�
 **롤백.** 이전 이미지 `e382764`(Whisper large-v3 OpenVINO int8)는 RSS 합계가 약 4.8GiB라 c7i.large에 들어가지 않습니다. 그래서
 인스턴스 타입과 함께 되돌립니다.
 
-PR을 둘로 나눕니다. `ai/`가 바뀐 커밋이 Dev에 들어가면 Image Deploy가 곧바로 staging에 배포하므로, 한 PR로 합치면
-apply보다 이미지 배포가 먼저 일어납니다. 그러면 c7i.large에서 `e382764`가 메모리 부족으로 뜨지 않아 배포가 롤백됩니다.
+PR을 둘로 나눕니다. Dev 병합은 이미지를 빌드하고 러너에서 검증할 뿐 어느 환경에도 배포하지 않고, prod에는 Release 승격으로만
+나갑니다. 이미지 변경이 인프라 apply보다 먼저 Dev에 들어가 있으면 그사이의 Release 승격이 그 이미지를 함께 내보내고, c7i.large에서
+`e382764`가 메모리 부족으로 뜨지 않아 배포가 롤백됩니다. 그래서 인프라를 병합하고 apply한 뒤에 이미지를 병합합니다.
 
-1. 인프라 PR: 두 환경 tfvars `ai_instance_type`을 `c7i.xlarge`로, `infra/modules/ai-host/docker-compose.ai.yml`의 `mem_limit`을
+1. 인프라 PR: prod tfvars `ai_instance_type`을 `c7i.xlarge`로, `infra/modules/ai-host/docker-compose.ai.yml`의 `mem_limit`을
    `7g`로, monitoring 모듈 `ai_memory_threshold`를 90으로 바꿉니다. `infra/`만 바뀌므로 Image Deploy는 돌지 않습니다.
-2. 병합 뒤 두 환경에 Terraform을 apply합니다. AI 호스트가 c7i.xlarge로 교체되고 지금 이미지가 그대로 뜹니다.
-3. 이미지 PR: `ai/Dockerfile`의 `MODEL_TAG`를 `e382764`로 바꿉니다. 병합하면 Image Deploy가 staging에 배포하고, prod는
-   Release 승격으로 바뀝니다.
+2. 병합 뒤 prod에 Terraform을 apply합니다. AI 호스트가 c7i.xlarge로 교체되고 지금 이미지가 그대로 뜹니다.
+3. 이미지 PR: `ai/Dockerfile`의 `MODEL_TAG`를 `e382764`로, 러너 검증의 메모리 상한(`scripts/ai-image-check.sh`의 `AI_MEM_LIMIT`
+   기본값 `3g`)을 `7g`로 바꿉니다. 상한이 3g 그대로면 러너에서 `e382764`가 메모리 부족으로 죽어 verified 표시를 받지 못합니다.
+   병합하면 Dev에서 빌드와 러너 검증이 돌고, 그 이미지는 다음 Release 승격으로 prod에 나갑니다.
 
 `e382764`의 1대 처리량은 분당 약 11건으로 지금보다 적지만 자동 확장 임계값(10)은 그대로 둬도 됩니다. MFA 상주화만 끄려면
 컨테이너에 `ACCENTURY_MFA_MODE=align_one`을 줍니다. `modelVersion`의 코드 해시와 모델 이름으로 이 이미지가 채점한 결과를 가를 수 있습니다.
@@ -389,8 +391,9 @@ pytest
 ```
 
 `--python-version 3.12`는 전달본 이미지와 `Dockerfile.fake`의 파이썬 버전입니다. `--universal`은 플랫폼을
-가리지 않는 잠금이라 로컬(arm64)과 CI(amd64)가 같은 파일로 빌드합니다. 잠금 파일이 바뀐 PR은 staging 배포의
-스모크와 계약 적합성 스위트로 실모델 위에서 확인합니다 - 전달본과의 궁합은 거기서만 드러납니다.
+가리지 않는 잠금이라 로컬(arm64)과 CI(amd64)가 같은 파일로 빌드합니다. 잠금 파일이 바뀐 PR은 계약 적합성 스위트와
+병합 뒤 러너 검증의 실모델 ai 기동으로 실모델 위에서 확인합니다 - 전달본과의 궁합은 거기서만 드러납니다. 러너 검증은
+워밍업까지만 보므로 채점 경로는 계약 적합성 스위트가 봅니다.
 
 파이썬 버전은 이 잠금 파일과 모델 전달본에 묶여 있어서 `Dockerfile.fake`의 베이스만 올릴 수 없습니다. 잠긴 휠이
 없는 버전(예: `pydantic-core`의 cp315 휠)으로 올리면 pip이 소스 빌드로 떨어져 `docker build`가 `linker cc not

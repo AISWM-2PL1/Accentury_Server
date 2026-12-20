@@ -486,3 +486,44 @@ apply 직후 bootstrap plan에 `RDS_LOGIN_EVENTS`의 하위 설정 `RDS_DATA_RIS
 바꿨다. 처음 구조는 규칙(bootstrap)과 토픽 정책 허용(prod)이 이름 문자열로만 이어져, 한쪽 이름만 바뀌면 두 apply가 모두
 성공하면서 알림만 사라질 수 있었다. 전달 실패 경보 `accentury-prod-guardduty-delivery-failed`(이메일)도 이때 더했고,
 `ignore_changes`를 `RDS_LOGIN_EVENTS` 하나로 좁히려고 그 기능을 별도 리소스로 뗐다(`moved`).
+
+### 2026-12-12 KAN-372 새 AWS 계정으로 전환과 staging 폐지
+
+옛 계정(325771561913)이 2026-12-13 23:59 뒤 운영사 손에 초기화되고 지워진다는 안내로, 새 계정(668774618333)에
+prod를 지금 구성 그대로 세우고(KAN-375) 2026-12-12에 전환했다(KAN-377). 음성 버킷(staging/ 접두사 포함), 번역 기록, prod DB, 웹 버킷,
+CloudTrail 감사 로그, prod CloudWatch 로그 14일치, ai-model 이미지 4개, prod가 쓰던 backend와 ai 이미지, prod 시크릿을 옮겼다(KAN-374).
+12-12 22:40 사후 확인에서 로그인 유지, 게스트 계정 유지, 번역 실요청, 전환 뒤 실사용 10세션 완주를 봤고(KAN-377 코멘트 11026, 11027),
+12-13 마지막 점검에서 옛 음성 166,527개와 번역 기록 44개가 새 버킷에 키와 크기까지 모두 있는 것을 확인했다(11038). staging은 새 계정에
+만들지 않았다(결정은 [`infra-decisions.md`](infra-decisions.md) "staging을 다시 짓지 않는다").
+
+### 2026-12-15 KAN-376 staging 없는 파이프라인의 첫 Release 승격
+
+PR #98(Dev `1ee2007`)을 merge commit으로 승격했다. Image Deploy 49439054790은 Release push라 deploy job만 돌았고, 러너 검증이 붙인
+`verified-1ee2007`를 골라 반영했다. backend는 17:07:06에 COMPLETED가 됐고 prod 스모크가 통과했다. deploy job 전체는 335초였다.
+
+### 2026-12-18 KAN-382 ElastiCache 삭제 apply
+
+로그인 토큰, 게스트 한도, 번역 일일 한도를 PostgreSQL로 옮긴 이미지(`1ee2007`)가 prod에 나간 뒤 00:10에서 00:19 사이 apply했다
+(2 add, 2 change, 10 destroy). ElastiCache 삭제에 4분 32초가 걸렸고, backend 새 태스크는 Spring 기동 79.5초 뒤 00:19:07에 안정됐다.
+apply 뒤 plan은 No changes였다.
+
+### 2026-12-19 KAN-381 prod 구성 단순화 런북
+
+`docs/ops/ai-host.md`의 런북 7단계를 하루에 했다(KAN-381 코멘트 11066~11069).
+
+| 단계 | 결과 |
+| --- | --- |
+| 1 Release 승격 | PR #101(이미지 `e8a36da`) 배포 약 5분, AI reload 52초, x86 0.5 vCPU의 Spring 기동이 C1 옵션으로 79.5초에서 44.4초 |
+| 4 AI instance refresh | 19:47~19:54, 새 인스턴스가 옛 인스턴스의 종료 단계 진입 직후 레코드를 자기 IP로 등록, 교체 중 실사용 분석 6건 모두 OK |
+| 5 내부 ALB와 오토스케일링 제거 | 1 add, 1 change, 15 destroy, 분석 요청의 발신 IP가 backend 태스크(ALB 경유 아님) |
+| 6 backend ARM64 0.25 vCPU 1GB | Spring 기동 46.7초, 메모리 1GB의 44.4% |
+| 7 실패 주입 | ai 컨테이너 정지 3분 22초 뒤 Unhealthy 보고, AI 끊김 약 7분 8초, `ai-unhealthy` 4분 ALARM |
+| backend 강제 종료 | 서비스 중단 약 2분 2초, 정지부터 HEALTHY까지 2분 56초, 이때 Spring 기동은 88.3초 |
+
+같은 태스크 정의에서 기동 시간이 46.7초와 88.3초로 크게 달랐고 원인은 확인하지 않았다. 둘 다 헬스 체크 유예 300초보다 충분히 짧다.
+
+### 2026-12-20 KAN-376 러너 검증 실패 주입
+
+임시 브랜치에서 스모크 첫 검사를 일부러 실패시킨 빌드(`0cea232`)를 만들었다. build는 성공하고 verify가 실패해 `verified-0cea232`가 붙지
+않았다(run 50581577345). 그 SHA를 prod 수동 실행(run 50582080849)에 넣자 "반영할 태그 결정"에서 막혀 prod가 바뀌지 않았고, Release 병합
+경로는 같은 선택 스크립트를 가짜 merge commit에 돌려 같은 결과를 재현했다. 같은 날 Dev 룰셋 필수 검사에 `compose-smoke`를 더했다.

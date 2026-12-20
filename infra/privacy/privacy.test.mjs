@@ -372,47 +372,28 @@ test('데이터 소재지가 서울 리전이라고 적혀 있다 (infra, AWS ap
   assert.ok(html.includes('서울 리전'), '서울 리전 표기가 없다');
 });
 
-// ── 환경별 본문 (KAN-239 -> KAN-269) ──────────────────────────────────────────
-// KAN-239는 staging에만 학습 수집 고지를 붙였다. KAN-269부터 음성 저장은 두 환경 공통의 선택 동의라
-// staging 전용 고지가 사라졌고, staging-only 블록은 비어 있다. 자르는 규칙은 게시 스크립트 하나에
-// 그대로 있고(--render), 여기서는 그 스크립트를 그대로 돌려 두 환경에 올라갈 본문을 검사한다.
+// ── 게시 본문 (KAN-239 -> KAN-269 -> KAN-379) ─────────────────────────────────
+// 환경이 prod 하나라 게시 스크립트는 원본을 그대로 올린다. 여기서는 그 스크립트(--render)를 그대로 돌려
+// 실제로 올라갈 본문을 검사한다.
 const SCRIPT = join(HERE, '..', '..', 'scripts', 'publish-privacy.sh');
 const rendered = (env) => execFileSync('bash', [SCRIPT, '--render', env], { encoding: 'utf8' });
-/** 표식 줄을 뺀 본문. 두 환경의 고지가 같은지 대조할 때 쓴다. */
-const withoutMarkers = (body) => body.split('\n').filter((line) => !line.includes('staging-only')).join('\n');
 
-test('staging-only 표식은 짝이 맞고 각자 한 줄을 차지한다 (KAN-239)', () => {
-  // 스크립트는 줄 단위로 자른다. 표식이 다른 내용과 한 줄에 있거나 짝이 안 맞으면 prod 본문의
-  // 뒷부분이 통째로 잘리거나 고지가 prod에 샌다. 블록이 비어 있어도 표식은 남겨 자르는 경로를 계속 돌린다.
-  const lines = html.split('\n');
-  const begins = lines.filter((line) => line.includes('staging-only:begin'));
-  const ends = lines.filter((line) => line.includes('staging-only:end'));
-  assert.equal(begins.length, ends.length, '표식의 짝이 맞지 않는다');
-  assert.ok(begins.length >= 1, 'staging-only 블록이 없다');
-  for (const line of [...begins, ...ends]) {
-    assert.match(line, /^<!-- staging-only:(begin|end) -->$/, `표식이 한 줄을 통째로 차지하지 않는다: ${line}`);
-  }
+test('원본에 환경별 블록 표식이 없다 (KAN-379)', () => {
+  // 환경별로 본문을 자르던 표식은 없앴다. 표식이 다시 생기면 게시 스크립트가 자르지 않으므로 그대로 게시된다.
+  assert.doesNotMatch(html, /<!-- [a-z]+-only:(begin|end) -->/, '환경별 블록 표식이 남아 있다');
 });
 
-test('prod 본문은 표식 없이 끝까지 게시되고 옛 staging 고지가 없다 (KAN-239 -> KAN-269)', () => {
+test('prod 본문은 원본 그대로 끝까지 게시되고 옛 테스트 환경 고지가 없다 (KAN-239 -> KAN-269)', () => {
   const prod = rendered('prod');
-  assert.ok(!prod.includes('staging-only'), 'prod 본문에 표식이 남았다');
-  assert.ok(!prod.includes('내부 테스트 환경'), 'prod 본문에 옛 staging 고지가 새었다');
+  assert.equal(prod, html, 'prod 게시 본문이 원본과 다르다');
   assert.ok(prod.includes('</html>'), 'prod 본문 뒷부분이 잘렸다');
-});
-
-test('두 환경의 게시 본문이 같다 - 음성 고지에 환경별 차이가 없다 (KAN-269)', () => {
-  // 음성 저장은 두 환경이 같은 선택 동의로 한다. staging에만 붙는 고지가 다시 생기면 prod와 다른
-  // 약속을 하게 되므로, 블록을 다시 채울 때는 이 테스트를 고치면서 그 이유를 적는다.
-  const staging = rendered('staging');
-  assert.equal(withoutMarkers(staging), rendered('prod'), 'staging 본문이 prod 본문과 다르다');
   for (const stale of ['내부 테스트 환경', '동의한 테스터 계정', '가명 값', '보유 기간이 끝나는 날']) {
-    assert.ok(!staging.includes(stale), `KAN-239 시절의 staging 고지가 남아 있다: ${stale}`);
+    assert.ok(!prod.includes(stale), `KAN-239 시절의 테스트 환경 고지가 남아 있다: ${stale}`);
   }
 });
 
 // ── 음성 저장과 학습 활용의 선택 동의 (KAN-269) ────────────────────────────────
-// 선택 동의한 응시의 음성은 두 환경 모두 음성 전용 S3 버킷에 남는다. 「음성은 저장하지 않는다」가 조건 없이
+// 선택 동의한 응시의 음성은 음성 전용 S3 버킷에 남는다. 「음성은 저장하지 않는다」가 조건 없이
 // 남으면 거짓 고지이고, 반대로 선택 동의 절이 빠지면 수집을 고지하지 않은 것이 된다. 양쪽을 붙든다.
 
 /** 본문에서 선택 동의 절만 자른 것. 줄바꿈으로 접힌 문장을 대조하려고 공백을 하나로 누른다. */
@@ -461,8 +442,8 @@ test('prod 본문에 음성 저장 선택 동의 절이 있고 대상, 항목, �
 });
 
 test('「음성을 저장하지 않는다」는 선택 동의를 하지 않은 경우로 한정돼 있다 (KAN-269)', () => {
-  // 두 환경 모두 본다. 조건 없는 미보존 문장이 한 자리라도 남으면 동의한 사람에게는 거짓 고지다.
-  for (const env of ['prod', 'staging']) {
+  // 조건 없는 미보존 문장이 한 자리라도 남으면 동의한 사람에게는 거짓 고지다.
+  for (const env of ['prod']) {
     const flat = rendered(env).replace(/\s+/g, ' ');
     assert.ok(
       flat.includes('동의하지 않으신 경우, 음성은 데이터베이스나 S3 같은 영속 저장소에 저장하지 않습니다'),
@@ -922,7 +903,7 @@ test('application.yml이 방침 버전을 덮어쓰지 않는다 (KAN-240)', () 
   }
 });
 
-test('시행일 표기 두 자리가 방침 버전과 같고, 두 환경 게시본 모두 버전 메타를 싣는다 (KAN-240)', () => {
+test('시행일 표기 두 자리가 방침 버전과 같고, prod 게시본이 버전 메타를 싣는다 (KAN-240)', () => {
   const version = publishedVersion(html);
   const stamps = [...html.matchAll(/시행일: ([0-9-]+) \(방침 버전 ([0-9-]+)\)/g)];
   assert.equal(stamps.length, 2, '시행일 표기가 머리와 14항 두 자리에 있어야 한다');
@@ -930,7 +911,5 @@ test('시행일 표기 두 자리가 방침 버전과 같고, 두 환경 게시�
     assert.equal(effective, version, '시행일이 방침 버전과 다르다');
     assert.equal(stamped, version, '본문에 적힌 방침 버전이 메타와 다르다');
   }
-  for (const env of ['prod', 'staging']) {
-    assert.equal(publishedVersion(rendered(env)), version, `${env} 게시본의 방침 버전이 다르다`);
-  }
+  assert.equal(publishedVersion(rendered('prod')), version, 'prod 게시본의 방침 버전이 다르다');
 });

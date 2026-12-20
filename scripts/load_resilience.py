@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Fargate 태스크 종료와 오토스케일링 내결함성 실증용 부하 생성기 (KAN-169).
 
-    scripts/load_resilience.py --base-url https://staging.accentury.app \
-        --admin-token "$(aws ssm get-parameter --with-decryption \
-            --name /accentury/staging/ACCENTURY_ADMIN_TOKEN --query Parameter.Value --output text)" \
+    scripts/load_resilience.py --base-url http://127.0.0.1:8080 \
+        --admin-token <로컬 관리자 토큰> \
         --get-rps 25 --examinees 4 --duration 1200 \
         --events scale-out.events.jsonl --report scale-out.report.json
 
@@ -28,7 +27,7 @@
 센다. 정의 조회에는 IP 제한이 없다 (KAN-168 실측이 초당 25건으로 돌았다). 상한은 태스크(인스턴스)별이라
 태스크가 늘면 실효 상한도 늘지만 기본값은 태스크 1개 기준으로 잡는다.
 
-세션은 ``--admin-token``으로 합성 트래픽 표시를 한다 (KAN-138). 표시 없이 staging이나 prod를
+세션은 ``--admin-token``으로 합성 트래픽 표시를 한다 (KAN-138). 표시 없이 prod를
 두드리면 익명 집계(완주율, 등급 분포)가 영구히 오염되므로 로컬이 아니면 토큰 없이 돌지 않는다.
 
 HTTP와 오디오 조립은 ``e2e_smoke.py``의 것을 그대로 쓴다 - 표준 라이브러리만 쓰고 파일을
@@ -582,7 +581,7 @@ def write_report(args: argparse.Namespace, tally: Tally, started_at: str) -> Dic
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--base-url", required=True, help="예: https://staging.accentury.app")
+    parser.add_argument("--base-url", required=True, help="예: http://127.0.0.1:8080")
     parser.add_argument("--admin-token", default=os.environ.get("ACCENTURY_ADMIN_TOKEN"),
                         help="합성 트래픽 표시 토큰 (환경 변수 ACCENTURY_ADMIN_TOKEN). 로컬이 아니면 필수")
     parser.add_argument("--test-version", default="gn-2026.09.4",
