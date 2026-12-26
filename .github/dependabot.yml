@@ -51,3 +51,14 @@ updates:
     groups:
       pip:
         patterns: ["*"]
+
+  # backend JVM 의존성 (KAN-323). Spring Boot, nimbus-jose-jwt, AWS SDK 같은 라이브러리는 사람이 직접 보지 않으면
+  # 갱신되지 않았다(보안 검토 리포트 INFO-18). 다른 생태계와 같이 월 1회 한 묶음 PR이다. 병합 여부는 그 PR의
+  # backend-test와 compose-smoke 결과를 보고 따로 정한다.
+  - package-ecosystem: gradle
+    directory: /backend
+    schedule:
+      interval: monthly
+    groups:
+      gradle:
+        patterns: ["*"]

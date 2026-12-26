@@ -92,6 +92,9 @@ RDS SG는 backend-sg에서 오는 5432만 받고(`modules/network/main.tf`의 `r
   `baseline-version: 1`을 켜고, 끝나면 다시 지운다. 남겨 두면 이력 없는 비어 있지 않은 DB를 조용히 V1 적용 상태로 간주하는
   부작용만 남는다 (Flyway 기본값은 실패).
 - 적용된 마이그레이션 파일은 고치지 않는다. 체크섬이 어긋나 기동이 막힌다.
+- 새 마이그레이션은 직전 이미지로 롤백해도 기동하도록 쓴다(추가 먼저, 제거는 다음 릴리스). 규칙은
+  [deploy.md "롤백에 안전한 마이그레이션"](deploy.md#롤백에-안전한-마이그레이션-kan-380)이고, PR의 `backend-test`가 Release 스키마에
+  합성 행을 넣고 새 마이그레이션을 올려 본다(`FlywayUpgradeFromReleaseTest`, KAN-380).
 
 ## Flyway 재베이스라인 절차 (다음에 할 때)
 

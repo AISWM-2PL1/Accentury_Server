@@ -19,6 +19,9 @@ name: Branch Name Check
 on:
   pull_request:
 
+# 이 job은 PR 이벤트의 값만 읽고 GITHUB_TOKEN을 쓰지 않는다. 저장소 기본 권한을 물려받지 않게 비워 둔다 (KAN-323).
+permissions: {}
+
 jobs:
   check-branch-name:
     runs-on: ubuntu-latest

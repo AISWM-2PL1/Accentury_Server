@@ -141,9 +141,11 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   └─ ECR accentury/ai-model (실모델 베이스 이미지, 모델 해시 태그, 사람이 push)
 
 배포 파이프라인 (GitHub Actions, OIDC, modules/deploy의 빌드 역할과 prod 배포 역할)
+  infra PR test.yml terraform job → fmt, validate (AWS 자격 증명 없음, plan과 apply는 사람이 로컬에서)
   이미지 deploy.yml
     Dev 병합     → 이미지 빌드 → ECR push(SHA)
-                   → 러너 검증(올린 backend + 가짜 AI compose 풀스택 스모크, 실모델 ai 3GiB 상한 기동) → verified 태그
+                   → 러너 검증(올린 backend + 가짜 AI compose 풀스택 스모크, 실모델 ai 3GiB 상한 기동,
+                      arm64 러너에서 backend arm64 변형 스모크) → verified 태그
     Release 병합 → 재빌드 없이 Dev 이력의 최신 빌드 SHA(verified 필수) → (environment 승인) → SSM IMAGE_TAG 갱신
                    → ai 호스트 Run Command reload → healthy
                    → backend 태스크 정의 리비전 등록 → ecs update-service → rolloutState COMPLETED

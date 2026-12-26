@@ -18,7 +18,7 @@
 | environment | 레포 | 맡는 역할 | branch policy | 쓰는 곳 |
 | --- | --- | --- | --- | --- |
 | `prod` | 두 레포 | Server `accentury-prod-github-deploy`, App `accentury-prod-github-web-deploy` | Release | Server `deploy.yml`의 deploy job과 `e2e-smoke.yml`, App `web-deploy.yml`의 Release 배포 |
-| `build` | Server | `accentury-prod-github-build` (정책 `image-build`, ECR 읽기와 push만, KAN-376) | Dev | Server `deploy.yml`의 build job과 verify job |
+| `build` | Server | `accentury-prod-github-build` (정책 `image-build`, ECR 읽기와 push만, KAN-376) | Dev | Server `deploy.yml`의 build, verify, verify-arm64, mark-verified job |
 
 environment는 Server에 `build`와 `prod`, App에 `prod`뿐이다. App의 Dev 병합은 웹을 테스트하고 빌드만 하므로 environment가 없다. staging environment는 App에서 2026-12-14(KAN-378), Server에서 KAN-379로 지웠다.
 
@@ -55,7 +55,7 @@ prod의 승인 게이트는 GitHub environment `prod`의 **required reviewers**�
 | 변수 | 출처 | 쓰는 곳 |
 | --- | --- | --- |
 | `AWS_DEPLOY_ROLE_ARN` | `terraform output -raw github_deploy_role_arn` | `deploy.yml`의 deploy job, `e2e-smoke.yml` (prod 배포 역할) |
-| `AWS_BUILD_ROLE_ARN` | `terraform output -raw github_build_role_arn` | `deploy.yml`의 build job과 verify job (빌드 역할, environment `build`, KAN-376) |
+| `AWS_BUILD_ROLE_ARN` | `terraform output -raw github_build_role_arn` | `deploy.yml`의 build, verify, verify-arm64, mark-verified job (빌드 역할, environment `build`, KAN-376) |
 | `AWS_WEB_DEPLOY_ROLE_ARN` | `terraform output -raw github_web_deploy_role_arn` | App `web-deploy.yml` (웹 배포 역할, KAN-306) |
 | `WEB_BUCKET` | `terraform output -raw web_bucket` | App `web-deploy.yml` |
 | `CLOUDFRONT_DISTRIBUTION_ID` | `terraform output -raw cloudfront_distribution_id` | App `web-deploy.yml` |
@@ -80,7 +80,7 @@ gh variable set APP_DOMAIN                 -e "$env"  -R AISWM-2PL1/Accentury_Se
 
 ## Dev 룰셋의 required check
 
-Dev 룰셋(ruleset `Dev`)은 PR 병합 전에 `check-branch-name`, `backend-test`, `ai-test`, `compose-smoke`(KAN-376)를 요구한다. 네 job 모두 경로 필터를 워크플로 레벨 `paths`가 아니라 job 레벨 `if`로 걸어, 관련 없는 PR에서는 skipped로 끝나고 skipped는 통과로 친다(`test.yml` 머리말). 새 job을 required로 올릴 때는 그 job이 든 워크플로가 Dev에 먼저 병합된 뒤에 룰셋을 고친다. 순서가 반대면 그 job이 없는 PR이 Expected 상태로 막힌다.
+Dev 룰셋(ruleset `Dev`)은 PR 병합 전에 `check-branch-name`, `backend-test`, `ai-test`, `compose-smoke`(KAN-376)를 요구한다. `edge-test`와 `terraform`(KAN-380)은 아직 required가 아니다(안정화 뒤 별도 결정). 이 job들은 모두 경로 필터를 워크플로 레벨 `paths`가 아니라 job 레벨 `if`로 걸어(`check-branch-name`은 필터 없이 늘 돈다), 관련 없는 PR에서는 skipped로 끝나고 skipped는 통과로 친다(`test.yml` 머리말). 새 job을 required로 올릴 때는 그 job이 든 워크플로가 Dev에 먼저 병합된 뒤에 룰셋을 고친다. 순서가 반대면 그 job이 없는 PR이 Expected 상태로 막힌다.
 
 ```
 gh api repos/AISWM-2PL1/Accentury_Server/rulesets --jq '.[] | [.id, .name] | @tsv'
@@ -116,15 +116,23 @@ gh variable set ADSENSE_SLOT_ID   -R AISWM-2PL1/Accentury_App -e prod --body XXX
 
 | 대상 | 고정 방식 | 갱신 |
 | --- | --- | --- |
-| `.github/workflows/*.yml`의 `uses:` 7종 | commit SHA, 뒤 주석에 버전 | Dependabot `github-actions` |
+| `.github/workflows/*.yml`의 `uses:` 10종 | commit SHA, 뒤 주석에 버전 | Dependabot `github-actions` |
 | `backend/Dockerfile`(`eclipse-temurin:25-jdk`, `25-jre`), `ai/Dockerfile.fake`(`python:3.12-slim`) | 멀티 아키텍처 인덱스 digest. 로컬(arm64)과 CI(amd64)가 같은 줄로 빌드한다. | Dependabot `docker`(`/backend`, `/ai`). `python`은 digest 갱신만 받고 minor/major 상승은 `ignore`로 막는다(아래). |
 | `ai/Dockerfile`의 베이스(`accentury/ai-model`) | ECR 불변 태그(모델 해시) | 대상 아님. [deploy.md "모델 교체"](deploy.md#모델-교체-kan-22) |
 | `ai/requirements.txt` | 버전 범위 | Dependabot `pip`(`/ai`, `increase-if-necessary`). 범위가 새 버전을 막게 됐을 때만 PR을 올린다. |
 | `ai/requirements.lock` | 버전과 해시 | Dependabot이 알아보는 이름이 아니다. 사람이 다시 만든다(`ai/README.md` "의존성 잠금"). |
+| `backend/build.gradle`의 라이브러리 | 버전(Spring Boot BOM 포함) | Dependabot `gradle`(`/backend`, KAN-323). 병합 여부는 그 PR의 `backend-test`와 `compose-smoke`를 보고 정한다. |
 
-고정한 값은 저절로 움직이지 않으므로 Dependabot(`.github/dependabot.yml`)이 **월 1회, 생태계마다 PR 하나**로 갱신을 올린다(생태계 3종: `github-actions`, `docker`, `pip`). 그 PR의 브랜치명은 `dependabot/...`으로 고정이라, 브랜치 네이밍 검사(`branch-name.yml`)는 PR을 연 계정이 `dependabot[bot]`일 때만 그 접두사를 통과시킨다. 병합하면 여느 Dev 병합처럼 빌드와 러너 검증이 돈다.
+고정한 값은 저절로 움직이지 않으므로 Dependabot(`.github/dependabot.yml`)이 **월 1회, 생태계마다 PR 하나**로 갱신을 올린다(생태계 4종: `github-actions`, `docker`, `pip`, `gradle`(KAN-323)). 그 PR의 브랜치명은 `dependabot/...`으로 고정이라, 브랜치 네이밍 검사(`branch-name.yml`)는 PR을 연 계정이 `dependabot[bot]`일 때만 그 접두사를 통과시킨다. 병합하면 여느 Dev 병합처럼 빌드와 러너 검증이 돈다.
 
 `python` 이미지는 Dependabot이 minor/major로 올리지 않고 digest 갱신만 받는다(`dependabot.yml`의 `ignore`, `directories` 항목은 디렉터리별 ignore가 없어서 `/backend`와 `/ai`의 모든 `python` 이미지에 걸린다). 파이썬 버전이 `ai/requirements.lock`과 모델 전달본에 묶여 있기 때문이며, 이유와 올릴 때 함께 바꿀 곳(`test.yml`의 `ai-test` 포함)은 [`ai/README.md` "의존성 잠금"](../../ai/README.md#의존성-잠금)이 정본이다. 영구 고정이 아니라 Python 3.12 보안 지원이 끝나는 2028-10 전에 푼다. `ai-test`가 `ai/Dockerfile.fake`를 빌드하므로 베이스와 잠금 파일이 어긋나는 PR은 `ignore`와 무관하게 CI에서 잡힌다.
+
+워크플로의 `GITHUB_TOKEN` 권한은 저장소 기본값에 맡기지 않고 선언한다 (KAN-323). `test.yml`은 워크플로 레벨에
+`contents: read`, `pull-requests: read`(paths-filter가 PR 변경 파일을 API로 읽는다)만 두고 모든 job이 그대로 쓴다.
+job 레벨 선언은 워크플로 값을 합치지 않고 덮어쓰므로, 권한이 더 필요한 job을 만들면 그 job에 전부 다시 적는다.
+`branch-name.yml`은 토큰을 쓰지 않아 `permissions: {}`이고, `deploy.yml`은 `contents: read`와 OIDC용 `id-token: write`,
+`e2e-smoke.yml`은 job 레벨에 같은 두 권한이다. 저장소 Settings > Actions > General > Workflow permissions는
+"Read repository contents and packages permissions"여야 하고 지금 그렇다(`gh api repos/AISWM-2PL1/Accentury_Server/actions/permissions/workflow`의 `default_workflow_permissions`가 `read`).
 
 워크플로에 새 action을 더하거나 손으로 올릴 때는 태그가 가리키는 commit SHA를 받아 적는다.
 

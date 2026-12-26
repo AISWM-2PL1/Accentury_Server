@@ -84,4 +84,8 @@ tasks.named('test') {
 	// 힙을 거의 다 차지해(로컬 GC 로그 기준 Full GC 뒤에도 약 508MB) CI에서 컨텍스트 생성 중 OutOfMemoryError로 죽었다.
 	// 컨텍스트 수가 늘 때마다 다시 경계에 닿지 않도록 두 배로 둔다. GitHub 러너와 개발 장비 모두 여유가 있다.
 	maxHeapSize = '1g'
+	// 직전 릴리스 마이그레이션 경로(KAN-380, FlywayUpgradeFromReleaseTest)를 입력으로 잡는다. 없으면 이 변수만 넣고
+	// 다시 돌릴 때 test가 UP-TO-DATE로 끝나 그 테스트가 조용히 안 돈다. 디렉터리 내용이 바뀐 것까지는 보지 않으니
+	// 로컬에서 같은 경로로 다시 돌릴 때는 --rerun을 붙인다.
+	inputs.property('previousMigrations', providers.environmentVariable('ACCENTURY_PREVIOUS_MIGRATIONS').orElse(''))
 }
