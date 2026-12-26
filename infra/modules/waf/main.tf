@@ -48,7 +48,7 @@ locals {
   # 받는다 (PR #55 리뷰). 경로 변수 자리의 [^/]+는 세그먼트 안의 matrix 파라미터까지 포함한다.
   # 둘을 한 정규식에 두는 이유와 10번 규칙에 같이 세는 이유는 docs/ops/waf-edge.md "음성 업로드 경로 예외".
   session_create_path_regex = "^/v0(;[^/]*)?/sessions(;[^/]*)?$"
-  recording_path_regex      = "^/v0(;[^/]*)?/(sessions(;[^/]*)?/[^/]+/voice-items(;[^/]*)?/[^/]+/recording|learning(;[^/]*)?/intonation-cards(;[^/]*)?/[^/]+/recordings)(;[^/]*)?$"
+  recording_path_regex      = "^/v0(;[^/]*)?/(sessions(;[^/]*)?/[^/]+/voice-items(;[^/]*)?/[^/]+/recording|learning(;[^/]*)?/intonation-cards(;[^/]*)?/[^/]+/recording)(;[^/]*)?$"
   feedback_path_regex       = "^/v0(;[^/]*)?/sessions(;[^/]*)?/[^/]+(;[^/]*)?/feedback(;[^/]*)?$"
   translation_path_regex    = "^/v0(;[^/]*)?/translations(;[^/]*)?$"
 
