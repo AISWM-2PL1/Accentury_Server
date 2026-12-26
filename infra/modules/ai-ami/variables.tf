@@ -15,7 +15,7 @@ variable "subnet_id" {
 
 variable "instance_type" {
   type        = string
-  description = "빌드 인스턴스 타입. 환경의 ai_instance_type(ai 호스트와 같은 타입, 지금 c7i.large)을 받는다 - 호스트와 같은 타입이면 docker 저장소 배치가 운영과 같다. 이미지 pull이 CPU 작업이라 빌드 시간은 타입에 따라 달라진다."
+  description = "빌드 인스턴스 타입. 환경의 ai_instance_type(ai 호스트와 같은 타입, 지금 t3.small)을 받는다 - 호스트와 같은 타입이면 docker 저장소 배치가 운영과 같다. 이미지 pull이 CPU 작업이라 빌드 시간은 타입에 따라 달라진다."
 }
 
 variable "ssm_prefix" {

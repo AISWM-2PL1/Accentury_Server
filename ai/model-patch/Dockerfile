@@ -1,37 +1,30 @@
 # syntax=docker/dockerfile:1
-# 모델 전달본 f77011c 위에 MFA 상주화와 OpenVINO int8 Whisper를 얹은 이미지다. 빌드와 push는 build.sh로 한다.
+# 모델 이미지 7860a53에서 Whisper를 빼고 작은 한국어 인식 모델 Zipformer를 넣은 이미지다 (KAN-383). 빌드와 push는
+# build.sh로 한다. MFA, 참조 분포, 문장 목록, 발음 사전은 7860a53 것을 그대로 쓴다.
 #
-# Whisper는 박재영이 LoRA로 파인튜닝하고 QAT(W8A8)로 양자화한 small이다 (KAN-370). IR은 모델 레포 648cfc1의 실험 이미지
-# ai-model:whisper-small-qat-20261107-v1 안 main/openvino/의 int8 encoder, decoder와 전처리, 토크나이저, 생성 설정 파일만
-# 가져온다. 그 이미지의 나머지(GPU용 PyTorch, base 가중치, best.pt, fp32 IR)는 담지 않는다.
-# 모델 이름(ACCENTURY_WHISPER_OV_MODEL)은 modelVersion에 붙고, backend의 model_version 열이 varchar(60)이라 짧게 둔다.
-# 지금 modelVersion은 57자다. 어느 IR인지는 모델 태그 해시(IR_TAG가 Dockerfile 해시에 들어간다)로 가린다.
+# 모델 파일은 Hugging Face k2-fsa/sherpa-onnx-zipformer-korean-2024-06-24(Apache-2.0)의 고정 revision에서 받고 sha256이
+# 다르면 빌드가 실패한다.
 #
-# OpenVINO 패키지는 transformers 5.5가 필요해 모델 파이썬(transformers 4.57)에 섞지 않고 /opt/venv-ov에 둔다.
-# 기존 Whisper 가중치와 기본 파이썬 torch는 지운다. 지운 파일 시스템을 한 층으로 다시 담아야 이미지가 실제로
-# 줄어서, 베이스의 ENV, WORKDIR, ENTRYPOINT, CMD를 아래에 다시 적는다.
-ARG MODEL_REGISTRY=325771561913.dkr.ecr.ap-northeast-2.amazonaws.com
-ARG BASE_TAG=f77011c
-ARG IR_TAG=whisper-small-qat-20261107-v1
-FROM ${MODEL_REGISTRY}/accentury/ai-model:${IR_TAG} AS qat
-FROM scratch AS ir
-ARG IR_SRC=/opt/accentury/model/main/openvino
-COPY --from=qat ${IR_SRC}/int8/encoder.xml ${IR_SRC}/int8/encoder.bin ${IR_SRC}/int8/decoder.xml ${IR_SRC}/int8/decoder.bin \
-     ${IR_SRC}/added_tokens.json ${IR_SRC}/generation_config.json ${IR_SRC}/merges.txt ${IR_SRC}/normalizer.json \
-     ${IR_SRC}/preprocessor_config.json ${IR_SRC}/special_tokens_map.json ${IR_SRC}/tokenizer_config.json \
-     ${IR_SRC}/tokenizer.json ${IR_SRC}/vocab.json /opt/whisper-small-int8/
+# 지운 파일이 이미지 크기에서 실제로 빠지도록 파일 시스템을 한 층으로 다시 담는다. 그래서 베이스의 ENV, WORKDIR,
+# ENTRYPOINT, CMD를 아래에 다시 적는다.
+ARG MODEL_REGISTRY=668774618333.dkr.ecr.ap-northeast-2.amazonaws.com
+ARG BASE_TAG=7860a53
+FROM scratch AS stt
+ARG HF=https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-korean-2024-06-24/resolve/4eecf29bd7799383116985ee57ec79239dbab8b4
+ADD --checksum=sha256:8b196d723421a0513c98ec25da2c43420c029e817f5e4a90b29ff80291c0af2b ${HF}/encoder-epoch-99-avg-1.int8.onnx /opt/zipformer-ko/
+ADD --checksum=sha256:2cc8c04ea080a657c18ebc59702e6b049cef08163eba5d68ac5bf707925cb0fb ${HF}/decoder-epoch-99-avg-1.int8.onnx /opt/zipformer-ko/
+ADD --checksum=sha256:eb654db1ea2cc9d63474855f65958b6059084692a9f2eb4f3812aceb1e416a20 ${HF}/joiner-epoch-99-avg-1.int8.onnx /opt/zipformer-ko/
+ADD --checksum=sha256:016bdf0965029263b7ad01b742366ee542ef0bef38261510e8176ff6f2e9e668 ${HF}/tokens.txt /opt/zipformer-ko/
 
 FROM ${MODEL_REGISTRY}/accentury/ai-model:${BASE_TAG} AS src
-COPY ov.lock /tmp/ov/
-RUN python -m pip install --no-cache-dir uv \
- && uv venv /opt/venv-ov --python /usr/local/bin/python3 \
- && uv pip install --no-cache --python /opt/venv-ov/bin/python --require-hashes --no-deps -r /tmp/ov/ov.lock \
-      --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match \
- && python -m pip uninstall -y uv torch \
- && rm -rf /tmp/ov /opt/hf/hub/models--openai--whisper-large-v3
-COPY --from=ir /opt/whisper-small-int8 /opt/whisper-small-int8
+COPY stt.lock /tmp/
+RUN python -m pip install --no-cache-dir --no-deps --require-hashes -r /tmp/stt.lock \
+ && rm -rf /tmp/stt.lock /opt/venv-ov /opt/whisper-small-int8 /app/src/stt/ov_asr.py /app/src/scoring/bench_server.py
+COPY --from=stt /opt/zipformer-ko /opt/zipformer-ko
+# ADD로 받은 파일은 0600이라 서비스 계정(ai/Dockerfile의 uid 10001)이 읽지 못한다
+RUN chmod 755 /opt/zipformer-ko && chmod 644 /opt/zipformer-ko/*
 COPY serve.py mfa_one.py /app/src/scoring/
-COPY track2_asr.py ov_asr.py /app/src/stt/
+COPY track2_asr.py /app/src/stt/
 
 FROM scratch
 COPY --from=src / /
@@ -51,9 +44,8 @@ ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:
     HF_HUB_OFFLINE=1 \
     MFA_ROOT_DIR=/opt/mfa \
     ACCENTURY_CODE_HASH=${CODE_HASH} \
-    ACCENTURY_WHISPER_OV_DIR=/opt/whisper-small-int8 \
-    ACCENTURY_WHISPER_OV_MODEL=whisper-small-qat \
-    ACCENTURY_WHISPER_OV_THREADS=2
+    ACCENTURY_STT_DIR=/opt/zipformer-ko \
+    ACCENTURY_STT_THREADS=2
 WORKDIR /app
 ENTRYPOINT ["python"]
 CMD ["src/scoring/serve.py", "--help"]

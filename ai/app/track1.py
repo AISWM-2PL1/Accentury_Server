@@ -7,8 +7,8 @@
 ## 왜 스레드가 아니라 별도 프로세스인가
 
 엔진 계약 2번은 "취소가 실제로 닿아야 한다"이다 (:class:`app.engine.AnalysisEngine`).
-전달본의 ``Track1Scorer.score``는 동기이고 안에서 Whisper 추론과 MFA 서브프로세스가
-14~30초를 돈다 (KAN-159 실측). ``asyncio.to_thread``로 넘기면 라우트가 503을 내고
+전달본의 ``Track1Scorer.score``는 동기이고 안에서 전사 모델 추론과 MFA 정렬이
+끝날 때까지 돌아오지 않는다. ``asyncio.to_thread``로 넘기면 라우트가 503을 내고
 임시파일을 지운 뒤에도 스레드는 계속 돌며 이미 사라진 파일을 보고, 다음 요청은 그
 스레드가 끝날 때까지 밀린다. 파이썬에는 스레드를 밖에서 멈추는 수단이 없으므로 취소가
 닿는 유일한 길은 **프로세스를 죽이는 것**이다.
@@ -430,7 +430,6 @@ class Track1Engine:
             "sentences": (
                 str(self._settings.track1_sentences) if self._settings.track1_sentences else None
             ),
-            "device": self._settings.track1_device,
         }
         log.info("트랙 1 워커 기동 - 가중치 적재를 시작한다 spec=%s", spec)
         # 죽인 워커의 거두기(:func:`_reap`)가 끝난 뒤에 올린다 (PR #87 리뷰). 그 작업이 정렬
@@ -449,7 +448,7 @@ class Track1Engine:
             json.dumps(spec),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            # stderr는 파이프로 받지 않는다 - Whisper와 MFA가 쏟는 양이 많아 아무도 읽지
+            # stderr는 파이프로 받지 않는다 - 전사 모델과 MFA가 쏟는 양이 많아 아무도 읽지
             # 않는 파이프가 차면 워커가 그 자리에서 멈춘다. 컨테이너 로그로 그대로 흘린다
             stderr=None,
             # 별도 세션이라 프로세스 그룹째 죽일 수 있다 - MFA가 워커의 자식이다
@@ -638,18 +637,6 @@ class Track1Engine:
 # ── 워커 프로세스 ────────────────────────────────────────────────────────────
 
 
-#: 전달본이 OpenVINO 상주 프로세스를 잃었을 때 내는 예외 메시지다 (model-patch/track2_asr.py).
-_STT_PROCESS_GONE = "OpenVINO 프로세스가 끝났다"
-
-
-def _stt_process_gone(error: Exception) -> bool:
-    """전사 상주 프로세스가 죽어 이 워커로는 더 채점할 수 없는 예외인가.
-
-    요청을 쓰다가 죽었으면 BrokenPipeError, 응답을 기다리다 죽었으면 전달본의 RuntimeError가 온다.
-    """
-    return isinstance(error, BrokenPipeError) or _STT_PROCESS_GONE in str(error)
-
-
 def _worker_main(argv: list[str]) -> int:
     """자식 프로세스의 진입점 (``python -m app.track1 '<spec>'``).
 
@@ -668,7 +655,7 @@ def _worker_main(argv: list[str]) -> int:
     sys.path.insert(0, spec["srcDir"])
     from scoring.serve import Track1Scorer  # noqa: PLC0415 - 자식에서만 필요한 무거운 임포트
 
-    kwargs: dict[str, Any] = {"whisper_device": spec.get("device") or "auto"}
+    kwargs: dict[str, Any] = {}
     # 주지 않은 값은 전달본의 기본값을 그대로 쓴다 - 이미지 안에서는 그 기본값이 곧
     # 같이 실린 참조와 문장 목록이라, 경로를 우리가 다시 적어 두면 이미지를 갈아끼울 때
     # 두 곳이 어긋난다 (모델 해시 태그가 참조와 목록을 함께 옮긴다)
@@ -705,12 +692,6 @@ def _worker_main(argv: list[str]) -> int:
             # 예외 문자열에 실릴 수 있고, 부모는 이 값을 예외로 다시 던져 스택트레이스와
             # 함께 컨테이너 로그에 남긴다 - 그 경로로 발화 내용이 로그에 고이는 자리다
             # (Codex sol 리뷰 P1). 종류만으로도 어느 단계에서 깨졌는지는 좁혀진다
-            if _stt_process_gone(error):
-                # 전사 상주 프로세스는 워커가 띄운다. 그것이 죽었는데 워커가 남으면 health는 UP인 채
-                # 모든 요청이 실패한다. 응답 없이 끝내야 부모가 워커 사망으로 보고 새로 적재해 이 요청을
-                # 한 번 다시 시도한다
-                print("전사 프로세스가 끝나 워커를 내린다", file=sys.stderr, flush=True)
-                return 1
             _send(
                 channel,
                 {

@@ -75,7 +75,7 @@ AI 서버는 backend와 다른 EC2에서 돕니다. 같은 compose 네트워크 
   개발 기계용 `fake` 둘입니다. 모르는 이름이면 기동이 실패합니다 - 아무거나 만들어 흘려보내면
   무엇을 띄웠다고 믿는 환경이 다른 것을 돌리면서 아무 신호도 남기지 않기 때문입니다.
 - `modelVersion`은 설정이 아니라 엔진이 스스로 보고합니다. 실모델은 적재한 참조 stamp와
-  코드 해시, Whisper 저장소가 들어간 `track1-...` 문자열을 냅니다. 비어 있으면 기동이
+  코드 해시, 전사 모델 이름이 들어간 `track1-...` 문자열을 냅니다. 비어 있으면 기동이
   실패합니다 - BE가 성공 응답을 계약 위반으로 끊고 회로 차단기를 세우기 때문입니다.
 - 엔진을 바꿔도 **라우트(`app/analyze.py`)는 고치지 않습니다.** 프로토콜만 맞추면 상속은 필요 없습니다 (`tests/conftest.py`의
   `FakeEngine`이 그 예입니다).
@@ -110,12 +110,12 @@ AI 서버는 backend와 다른 EC2에서 돕니다. 같은 compose 네트워크 
 
 모델은 우리 코드가 아니라 **베이스 이미지 안**에 있습니다 (ECR `accentury/ai-model`,
 모델 해시 태그). `ai/Dockerfile`의 `FROM`이 그 이미지를 가리키고, 우리는
-그 위에 FastAPI 앱과 어댑터(`app/track1.py`)만 얹습니다. 참조 분포와 Whisper 가중치, MFA
+그 위에 FastAPI 앱과 어댑터(`app/track1.py`)만 얹습니다. 참조 분포와 전사 모델, MFA
 음향 모델, 문장 목록이 전부 이미지 안이라 운영 컨테이너가 인터넷과 S3에 닿지 않아도 됩니다.
 
 **어댑터는 워커 프로세스를 하나 띄웁니다.**
 
-- 전달본의 `Track1Scorer.score()`는 동기이고 c7i.xlarge에서 1건 P95 11.1초입니다. 스레드로 넘기면
+- 전달본의 `Track1Scorer.score()`는 동기이고 t3.small에서 1건 P95 1.68초입니다. 스레드로 넘기면
   엔진 계약 2번("취소가 실제로 닿아야 한다")을 지킬 수 없습니다 - 파이썬에는 스레드를
   밖에서 멈추는 수단이 없어서, 라우트가 503을 내고 임시파일을 지운 뒤에도 그 스레드는
   계속 돕니다. 그래서 워커를 별도 세션으로 띄우고 취소 때 **프로세스 그룹째** 죽입니다
@@ -139,7 +139,7 @@ AI 서버는 backend와 다른 EC2에서 돕니다. 같은 compose 네트워크 
 
 ### 추론 단계별 소요 시간
 
-문항 하나의 추론 시간이 어느 단계에 쓰였는지를 로그와 지표로 남깁니다. GPU 전환(KAN-57)은 Whisper만
+문항 하나의 추론 시간이 어느 단계에 쓰였는지를 로그와 지표로 남깁니다. GPU 전환(KAN-57)은 전사만
 줄이고 MFA는 CPU 작업이라 그대로라서, 두 단계의 비율을 알아야 그 판단이 추정으로 남지 않습니다.
 
 라우트가 수첩(`app/stages.py`의 `StageRecord`)을 하나 만들어 `AnalysisRequest`에 실어 보내고
@@ -163,10 +163,10 @@ AI 서버는 backend와 다른 EC2에서 돕니다. 같은 compose 네트워크 
 
 모델 태그 `f77011c`부터는 전달본이 다섯 이름으로 직접 싣습니다.
 이 태그는 `26ac67a` 위에 `src/scoring/serve.py`와 `bench_server.py`만 바꿔 얹은 얇은 층이고(`transcribe`는
-Whisper, `gate`는 `align_transcript`, `align`은 MFA, `f0`는 `extract_utterance`, `scoring`은 `score_extracted`),
+전사 모델, `gate`는 `align_transcript`, `align`은 MFA, `f0`는 `extract_utterance`, `scoring`은 `score_extracted`),
 가중치와 참조 분포와 패키지는 `26ac67a`와 같습니다. 모델 레포의 커밋 해시가 아니라
 `sha256("base=26ac67a" + 두 파일)[:7]`이라, 같은 패치가 모델 레포에 들어가 정식 해시로 올라오면 그 태그로
-바꿉니다. 지금 쓰는 태그는 `7860a53`이고 `modelVersion`은 `track1-v3.4-2026-08-31b+7860a53+whisper-small-qat+ov-int8`로 나옵니다.
+바꿉니다. 지금 쓰는 태그는 `e265c0d`이고 `modelVersion`은 `track1-v3.4-2026-08-31b+e265c0d+zipformer-ko+int8`로 나옵니다.
 
 콜드/웜은 **그 워커에서 MFA가 처음 실제로 돈 요청까지인가**입니다. 가중치는 워밍업에서
 이미 올라와 있어도 전달본 안쪽의 지연 초기화가 첫 채점에서 한 번 일어나고, 그 실체는 MFA 첫 실행입니다
@@ -183,30 +183,40 @@ Whisper, `gate`는 `align_transcript`, `align`은 MFA, `f0`는 `extract_utteranc
   1분의 표본은 사라집니다. 표본을 접지 않고 낱개로 올리는 이유는 CloudWatch가 그래야 p50과
   p95를 계산하기 때문입니다.
 
-### MFA 상주화와 OpenVINO int8
+### MFA 상주화와 Zipformer 전사
 
-지금 모델 태그 `7860a53`(`ai/Dockerfile`의 `MODEL_TAG`)는 `f77011c`에 아래를 더한 이미지입니다.
+지금 모델 태그 `e265c0d`(`ai/Dockerfile`의 `MODEL_TAG`)는 `7860a53`에서 아래를 바꾼 이미지입니다.
 
 | 항목 | 내용 |
 | --- | --- |
-| MFA | 상주 프로세스가 요청마다 fork한 자식이 정렬합니다. |
-| Whisper | 경남 사투리로 파인튜닝(LoRA)하고 QAT(W8A8)로 양자화한 Whisper small을 OpenVINO int8로 추론합니다. 스레드는 `ACCENTURY_WHISPER_OV_THREADS=2`입니다. |
-| 제거 | 기존 Whisper large-v3 가중치와 기본 파이썬 torch를 뺐습니다. |
+| 전사 | Whisper를 빼고 작은 한국어 인식 모델 Zipformer(int8, 약 76MB, Apache-2.0)를 넣었습니다. 워커 프로세스 안에서 바로 돌고 스레드는 `ACCENTURY_STT_THREADS=2`입니다. |
+| 정렬 | MFA가 전사가 아니라 대본을 정렬합니다. 상주 프로세스가 요청마다 fork한 자식이 정렬하는 방식은 그대로입니다. |
+| 내용 게이트 | 음절 일치 0.50 이상, 어긋난 어절 0.35 이하이고 통째로 빠진 어절이 연달아 2개 이상 없어야 통과입니다 (`serve.py`의 `GATE_RATIO`, `GATE_MAX_BLANK`, `MAX_MISSING_RUN`). |
+| 제거 | Whisper IR과 OpenVINO 환경(`/opt/venv-ov`)을 뺐습니다. |
 
-원본 파일은 `model-patch/`에 있습니다. `model-patch/build.sh`로 다시 만들고, 태그는 `sha256("base=f77011c" + 빌드 입력 파일)[:7]`입니다.
-`Dockerfile`도 빌드 입력 파일이라 한 바이트만 바뀌어도 태그가 바뀝니다. 그래서 `MODEL_REGISTRY` 기본값은 옛 계정 주소 그대로 두고,
-실제로 당길 레지스트리는 `build.sh`가 `--build-arg MODEL_REGISTRY`로 넘깁니다.
-OpenVINO 패키지는 `ov.lock`(해시 포함)으로 설치합니다. 패키지를 바꿀 때는 `ov.requirements`와 `ov.constraints`를 고친 뒤 아래 명령으로
-잠금 파일을 다시 만듭니다. Whisper IR은 모델 레포 `648cfc1`의 실험 이미지 `ai-model:whisper-small-qat-20261107-v1`에서 int8 encoder, decoder와
-전처리, 토크나이저, 생성 설정 파일만 가져옵니다(`Dockerfile`의 `IR_TAG`). 그 태그가 ECR에서 지워지면 이 이미지를 다시 만들 수 없으므로 지우지 않습니다.
-`model-patch/export_ir.py`는 이전 Whisper large-v3 IR을 만든 스크립트입니다.
+원본 파일은 `model-patch/`에 있습니다. `model-patch/build.sh`로 다시 만들고, 태그는 `sha256("base=7860a53" + 빌드 입력 파일)[:7]`입니다.
+`Dockerfile`도 빌드 입력 파일이라 한 바이트만 바뀌어도 태그가 바뀝니다. 모델 파일은 Hugging Face
+`k2-fsa/sherpa-onnx-zipformer-korean-2024-06-24`의 고정 revision에서 받고 sha256이 다르면 빌드가 실패합니다. 실행 패키지
+`sherpa-onnx`는 `stt.lock`(해시 포함)으로 설치합니다. 베이스 `7860a53`이 ECR에서 지워지면 이 이미지를 다시 만들 수 없으므로 지우지 않습니다.
 
-```bash
-cd ai/model-patch
-uv pip compile ov.requirements -c ov.constraints --generate-hashes --python-version 3.12 \
-  --python-platform x86_64-manylinux_2_28 --extra-index-url https://download.pytorch.org/whl/cpu \
-  --index-strategy unsafe-best-match -o ov.lock
-```
+**전사는 오독을 가리는 데만 씁니다.** 서비스 문장은 대본을 이미 알고 있으므로 게이트를 통과하면 대본으로 정렬하고 채점합니다.
+전사로 정렬하면 인식 오류가 빈 음절이 되어 점수가 흔들립니다. 저장 동의 녹음을 녹음 당시 운영 점수(대부분 Whisper large-v3)와
+비교한 값입니다.
+
+| 정렬 입력 | 건수 | 순위상관 | 10점 이상 차이 |
+| --- | --- | --- | --- |
+| 대본 (게이트 0.50, 0.35 통과분) | 1,025 | 0.917 | 16.3% |
+| 전사 | 902 | 0.877 | 24.9% |
+
+게이트 기준을 고른 근거입니다. 정상 녹음 1,097건과, 같은 녹음의 전사에서 앞, 가운데, 끝 어절을 뺀 것으로 쟀습니다.
+
+| 기준 | 정상 녹음 탈락 | 2어절 빠짐을 잡음 | 3어절 빠짐을 잡음 |
+| --- | --- | --- | --- |
+| 0.60, 0.20 (Whisper 때 값) | 17.5% | 59~62% | 92~98% |
+| 0.50, 0.35 | 6.5% | 21~23% | 44~46% |
+| 0.50, 0.35, 연속 2어절 빠짐 탈락 (지금) | 8.1% | 59~89% | 82~94% |
+
+한 어절만 빼먹으면 대부분 통과합니다(잡는 비율 12~15%). 게이트 기준은 전사 모델에 묶인 값입니다. 전사 모델을 바꾸면 정상 녹음의 탈락률과 오독의 통과율을 다시 재고 함께 바꿉니다.
 
 **MFA 상주화.** 워밍업 때 `mfa_one.py --serve`를 띄워 import, librosa 예열, 발음 사전 FST 생성을 끝내 둡니다. 요청은 이 프로세스를
 fork한 자식이 정렬합니다. 한 프로세스에서 연달아 정렬하면 둘째 건부터 경계와 묵음 칸이 달라지기 때문입니다.
@@ -216,46 +226,40 @@ fork한 자식이 정렬합니다. 한 프로세스에서 연달아 정렬하면
 | 상주 프로세스가 죽었거나 30초 안에 답하지 않음 | 그 요청은 한 번짜리 정렬로 처리하고 다음 요청에서 다시 띄웁니다. |
 | 상주 프로세스 기동 실패 | 사유를 로그에 남기고 300초 동안 상주 모드를 쉽니다 (`ACCENTURY_MFA_RESIDENT_COOLDOWN`). 그동안 요청은 한 번짜리 정렬로 처리합니다. |
 | 정렬 자식이 크래시 | 입력 탓이 아니므로 한 번짜리 정렬로 다시 시도합니다. |
-| 정렬 자체가 실패 | `mfa align`으로 한 번 더 갑니다. |
+| 정렬 자체가 실패 | 다시 시도하지 않고 판정 실패(`ANALYSIS_MISREAD`)로 끝냅니다. 끝 어절을 빼고 읽으면 여기에 걸립니다. |
 | 200건마다 | 상주 프로세스를 새로 띄웁니다 (`ACCENTURY_MFA_RESIDENT_RECYCLE`). 새 프로세스는 뒤에서 뜨므로 다음 요청이 기동을 기다리지 않습니다. |
 | 취소 | 상주 프로세스는 워커와 같은 프로세스 그룹이라 함께 거둬지고, 새 워커가 워밍업 때 다시 띄웁니다. |
 
-**OpenVINO int8.** OpenVINO 패키지는 transformers 5.5가 필요해 모델 파이썬(4.57)에 섞지 않고 `/opt/venv-ov`에 둡니다. 워커의
-`track2_asr.py`가 이 환경의 `ov_asr.py`를 상주 프로세스로 띄워 파이프로 음성을 넘깁니다. 상주 프로세스는 워커가 죽으면 같이 죽습니다. 반대로 상주 프로세스가 죽으면 그 요청은 실패하고 워커가 내려가며, 다음 요청이 새로 적재합니다.
-
-small IR의 decoder는 KV cache가 없어(입력은 `input_ids`와 `encoder_hidden_states`, 출력은 logits) optimum의
-`OVModelForSpeechSeq2Seq`로 읽지 못합니다. 그래서 `ov_asr.py`는 모델 레포 `src/whisper_qat/evaluate.py`의 Recognizer와 같은
-greedy 루프를 돌고, 매 단계 지금까지의 토큰 전체를 decoder에 다시 넣습니다. OpenVINO 설정은 `PERFORMANCE_HINT=LATENCY`,
-스레드 2이고 평가 코드의 f32, ACCURACY 설정은 쓰지 않습니다. 모델 이름은 이미지의 `ACCENTURY_WHISPER_OV_MODEL`이 정하고
-`modelVersion`에 실립니다.
-
-c7i.large에서 실발화 100건을 잰 값입니다. 시간은 초, 메모리는 GiB입니다.
+t3.small에서 저장 동의 녹음 120건을 잰 값입니다. Docker 없이 같은 모델로 쟀고, 참조 157문장을 모두 올린 상태입니다.
+지금은 최근에 쓴 16문장만 메모리에 두므로(`serve.py`의 `MAX_REFS`) 메모리는 이보다 적습니다.
 
 | 항목 | 값 |
 | --- | --- |
-| model p50, p95 | 3.52, 4.29 |
-| transcribe p50 | 2.63 |
-| 대본 CER (부호 제외) | 20.10% (이전 Whisper large-v3 이미지는 12.17%) |
-| 프로세스 RSS 합계 | 110건 뒤 2.44, 최대(VmHWM 합) 2.62 |
+| 1건 처리 p50, p95 | 1.43초, 1.68초 |
+| 전사 p50 | 0.34초 |
+| 정렬 p50 | 0.97초 |
+| 프로세스 RSS 합계 최대 | 1,152MiB |
 
 `docker stats`는 비활성 파일 캐시를 빼고 보여 주므로 메모리를 비교할 때는 프로세스 RSS를 봅니다.
 
-**롤백.** 이전 이미지 `e382764`(Whisper large-v3 OpenVINO int8)는 RSS 합계가 약 4.8GiB라 c7i.large에 들어가지 않습니다. 그래서
-인스턴스 타입과 함께 되돌립니다.
+**적용과 롤백.** 이전 이미지 `7860a53`(Whisper small)은 RSS 합계가 최대 2.62GiB라 t3.small에 들어가지 않습니다. 그래서 이 이미지로
+올 때는 이미지가 먼저, 되돌릴 때는 호스트가 먼저입니다. 순서를 바꾸면 메모리 부족으로 AI가 뜨지 않습니다.
 
-PR을 둘로 나눕니다. Dev 병합은 이미지를 빌드하고 러너에서 검증할 뿐 어느 환경에도 배포하지 않고, prod에는 Release 승격으로만
-나갑니다. 이미지 변경이 인프라 apply보다 먼저 Dev에 들어가 있으면 그사이의 Release 승격이 그 이미지를 함께 내보내고, c7i.large에서
-`e382764`가 메모리 부족으로 뜨지 않아 배포가 롤백됩니다. 그래서 인프라를 병합하고 apply한 뒤에 이미지를 병합합니다.
+| 방향 | 순서 |
+| --- | --- |
+| 적용 | Release 승격으로 이 이미지를 c7i.large에 배포하고 분석 결과를 본 뒤, prod에 Terraform을 apply해 t3.small로 바꿉니다. |
+| 롤백 | 아래 두 단계입니다. |
 
-1. 인프라 PR: prod tfvars `ai_instance_type`을 `c7i.xlarge`로, `infra/modules/ai-host/docker-compose.ai.yml`의 `mem_limit`을
-   `7g`로, monitoring 모듈 `ai_memory_threshold`를 90으로 바꿉니다. `infra/`만 바뀌므로 Image Deploy는 돌지 않습니다.
-2. 병합 뒤 prod에 Terraform을 apply합니다. AI 호스트가 c7i.xlarge로 교체되고 지금 이미지가 그대로 뜹니다.
-3. 이미지 PR: `ai/Dockerfile`의 `MODEL_TAG`를 `e382764`로, 러너 검증의 메모리 상한(`scripts/ai-image-check.sh`의 `AI_MEM_LIMIT`
-   기본값 `3g`)을 `7g`로 바꿉니다. 상한이 3g 그대로면 러너에서 `e382764`가 메모리 부족으로 죽어 verified 표시를 받지 못합니다.
-   병합하면 Dev에서 빌드와 러너 검증이 돌고, 그 이미지는 다음 Release 승격으로 prod에 나갑니다.
+1. prod tfvars `ai_instance_type`을 `c7i.large`로, `infra/modules/ai-host/docker-compose.ai.yml`의 `mem_limit`을 `3g`로, monitoring 모듈
+   `ai_memory_threshold`를 82로 되돌리고 prod에 apply합니다. AI 호스트가 교체되고 지금 이미지가 그대로 뜹니다.
+2. Zipformer 이전의 verified 이미지로 Image Deploy를 수동 실행합니다. 재빌드가 없습니다.
 
-`e382764`의 1대 처리량은 분당 약 11건으로 지금보다 적지만 자동 확장 임계값(10)은 그대로 둬도 됩니다. MFA 상주화만 끄려면
-컨테이너에 `ACCENTURY_MFA_MODE=align_one`을 줍니다. `modelVersion`의 코드 해시와 모델 이름으로 이 이미지가 채점한 결과를 가를 수 있습니다.
+코드까지 되돌릴 때는 `MODEL_TAG` 한 줄만 바꾸지 않고 Zipformer 교체 커밋의 `ai/`, `scripts/`, `deploy.yml` 변경을 함께 revert합니다.
+`7860a53`은 전사를 별도 프로세스로 돌려서 그 프로세스가 죽었을 때의 처리가 어댑터에 있어야 하고, 계약 스위트의 합성음을 게이트에서
+떨어뜨리므로 그 단계도 빠져야 합니다.
+
+MFA 상주화만 끄려면 컨테이너에 `ACCENTURY_MFA_MODE=align_one`을 줍니다. `modelVersion`의 코드 해시와 모델 이름으로 이 이미지가 채점한
+결과를 가를 수 있습니다.
 
 ### 엔진 쪽 계약
 
@@ -294,27 +298,37 @@ PR을 둘로 나눕니다. Dev 병합은 이미지를 빌드하고 러너에서 
 이 스위트는 **전달본이 들어 있는 이미지 안에서만** 돕니다. 전달본 모듈이 없는 개발 기계에서는
 사유와 함께 건너뜁니다 - 조용히 통과시키지 않습니다.
 
+Dev 병합마다 `deploy.yml`의 verify job이 방금 올린 실모델 이미지로 이 스위트를 돌리고, 실패하면 그 이미지에
+verified 태그가 붙지 않아 prod로 승격되지 않습니다 (`docs/ops/deploy.md` "러너 검증과 verified 표시").
+로컬에서도 같은 스크립트로 돌립니다.
+
 ```bash
-# 레포 루트에서. 베이스가 모델 이미지라 ECR 로그인이 먼저 필요합니다 (docs/ops/deploy.md "모델 교체 (KAN-22)").
+# 레포 루트에서. 이미지는 ECR에서 받거나(로그인 필요) 직접 빌드합니다 (docs/ops/deploy.md "모델 교체 (KAN-22)").
 docker build --platform linux/amd64 -t accentury-ai:dev ai
-docker run --rm --platform linux/amd64 -v "$PWD/ai:/src" -w /src \
-    -e ACCENTURY_AI_ANALYSIS_TIMEOUT_SECONDS=600 accentury-ai:dev \
-    sh -c "pip install -q --user pytest httpx2 && \
-           python -m pytest tests/contract --contract-audio=/src/samples/1-5.wav"
+scripts/ai-contract-check.sh accentury-ai:dev
 ```
 
-운영 이미지에는 pytest가 없어서 컨테이너 안에서 `--user`로 한 번 깔고 돕니다 (비루트라 시스템
-site-packages에는 못 씁니다). `TestClient`의 HTTP 클라이언트는 `httpx2`입니다 - 잠금 파일의 starlette 1.7.0은
-`httpx2`를 먼저 찾고, 없으면 `httpx`로 돌되 폐기 경고를 냅니다 (`requirements-dev.txt`가 둘 다 두는 이유).
-`ai/samples/`는 레포에 없습니다 - 아래 조건에 맞는 WAV를 직접 `ai/samples/1-5.wav`로 넣고 돌립니다
-(`.gitignore`가 막지 않으니 커밋하지 않도록 주의합니다). 마운트한 체크아웃의 `app/`이 임포트되므로 지금 고치고 있는 코드가
-검사 대상이고, 모델과 참조는 이미지의 `/app/src`에서 옵니다. 상한을 600초로 올린 것은 x86
-에뮬레이션(애플 실리콘)에서 추론 1건이 40초대이기 때문입니다 - 실제 x86 호스트에서는 기본값이면 됩니다.
+스크립트는 이미지의 `app/`을 그대로 검사합니다. 레포의 `ai/tests`와 `pytest.ini`만 읽기 전용으로 붙이고
+(`.dockerignore`가 `tests/`를 이미지에서 뺍니다), 운영 이미지에는 pytest가 없어 컨테이너 안에서 버전을 고정한
+`pytest`와 `httpx2`를 `--user`로 깝니다(비루트라 시스템 site-packages에는 못 씁니다). 이미지 자체는 바뀌지 않습니다.
+메모리 상한은 운영 호스트와 같은 1400m(swap 없음)이고, 끝에 걸린 시간과 최대 메모리(cgroup `memory.peak`)를 찍습니다.
+분석 상한은 300초로 올려 둡니다 - 느린 러너와 x86 에뮬레이션(애플 실리콘)까지 덮기 위해서입니다.
+
+입력 음성은 `tests/contract/audio/1-5-polly-seoyeon.wav`입니다. 스위트가 쓰는 대본 "1|5"("내일 잔치가 있어서 날이
+많이 추우면 안 될낀데, 내일 많이 춥다 카더나?")를 AWS Polly 한국어 음성(Seoyeon, neural)으로 읽힌 16kHz 모노
+합성음이고, 실사용자 음성은 쓰지 않습니다. 대본이나 입력 규격이 바뀌면 같은 방법으로 다시 만듭니다.
+
+```bash
+aws polly synthesize-speech --engine neural --voice-id Seoyeon --language-code ko-KR \
+    --output-format pcm --sample-rate 16000 --text '<대본>' /tmp/1-5.pcm
+python3 -c "import wave,sys; w=wave.open(sys.argv[2],'wb'); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000); w.writeframes(open(sys.argv[1],'rb').read()); w.close()" \
+    /tmp/1-5.pcm ai/tests/contract/audio/1-5-polly-seoyeon.wav
+```
 
 둘을 맞추지 않으면 계약과 무관한 이유로 항목이 깨집니다.
 
-- `--contract-audio`에 **실제 발화 WAV**를 줍니다. 기본 픽스처는 합성 사인파라 내용 게이트가
-  판정 실패로 끊고, 그러면 성공 경로 항목이 통째로 오탐합니다. 녹음은 스위트가 쓰는
+- `--contract-audio`에 **대본을 읽은 발화 WAV**를 줍니다(스크립트는 위 Polly 음성을 줍니다). 기본 픽스처는 합성
+  사인파라 내용 게이트가 판정 실패로 끊고, 그러면 성공 경로 항목이 통째로 오탐합니다. 발화는 스위트가 쓰는
   `scriptKey`("1|5")의 대본을 읽은 것이어야 합니다.
 - `ACCENTURY_AI_ANALYSIS_TIMEOUT_SECONDS`가 정상 추론과 워커 재적재보다 넉넉해야
   합니다. 기본값 75초는 c7i.xlarge 기준(한 호스트에 겹친 호출 6건(전달 워커 3 x 롤링 배포 중 태스크 2)과 워커 재적재를 덮는 값)이라 느린 기계(에뮬레이션 등)에서는 올립니다. 스위트는 나머지 설정도
@@ -429,7 +443,6 @@ CI(`test.yml`의 `ai-test`)는 `ai/`가 바뀐 PR마다 잠금 파일을 `pip-au
 | `ACCENTURY_AI_TRACK1_SRC_DIR` | `/app/src` | 전달본 모듈이 있는 디렉터리 (워커가 `sys.path`에 넣습니다) |
 | `ACCENTURY_AI_TRACK1_REF_DIR` | (없음) | 참조 분포 폴더. 비우면 전달본의 기본값 - 이미지 안에서는 같이 실린 참조입니다 |
 | `ACCENTURY_AI_TRACK1_SENTENCES` | (없음) | 서비스 문장 목록. 비우면 전달본의 기본값 |
-| `ACCENTURY_AI_TRACK1_DEVICE` | `auto` | Whisper를 올릴 장치 (`auto`면 cuda, mps, cpu 순) |
 | `ACCENTURY_AI_TRACK1_LOAD_TIMEOUT_SECONDS` | `600` | 가중치 적재의 상한 - 넘기면 워밍업 실패로 health가 `STARTING`에 머뭅니다 |
 | `ACCENTURY_AI_INTERNAL_TOKEN` | (없음) | backend와 나눠 갖는 내부 호출 시크릿. 있으면 health를 뺀 모든 요청에 `X-Accentury-Internal-Token` 헤더를 요구합니다 |
 | `ACCENTURY_AI_LOG_LEVEL` | `INFO` | 앱 로그 수준. 기동 로그(`warmUp=있음`, 모델 버전)와 요청 종료 줄이 INFO입니다 |

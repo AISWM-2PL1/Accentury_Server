@@ -30,7 +30,7 @@ variable "ami_id" {
 
 variable "instance_type" {
   type        = string
-  description = "인스턴스 타입. x86_64 전제 - 이미지도 linux/amd64로 빌드해야 한다. prod tfvars c7i.large (KAN-370). 바꾸면 docker-compose.ai.yml의 mem_limit과 monitoring 모듈 ai_memory_threshold를 함께 본다."
+  description = "인스턴스 타입. x86_64 전제 - 이미지도 linux/amd64로 빌드해야 한다. prod tfvars t3.small (KAN-383). 바꾸면 docker-compose.ai.yml의 mem_limit과 monitoring 모듈 ai_memory_threshold를 함께 본다."
 }
 
 variable "ssm_prefix" {

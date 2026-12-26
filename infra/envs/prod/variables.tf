@@ -45,7 +45,7 @@ variable "private_subnet_cidrs" {
 
 variable "ai_instance_type" {
   type        = string
-  description = "AI 추론 호스트 인스턴스 타입 (KAN-36). c7i.large다 (KAN-370) - 파인튜닝 Whisper small 이미지의 RSS 최대 2.62GiB(KAN-364)가 4GiB에 들어간다. 지속 추론이라 t 계열은 쓰지 않는다. prod의 AMI 사전 적재 빌드 인스턴스(modules/ai-ami)도 이 값을 쓴다."
+  description = "AI 추론 호스트 인스턴스 타입 (KAN-36). t3.small이다 (KAN-383) - Zipformer 이미지의 RSS 최대 1,152MiB가 2GiB에 들어간다. 추론이 하루 수십 건이라(최근 7일 CPU 평균 1.6%) 버스트 크레딧 안에서 돈다. prod의 AMI 사전 적재 빌드 인스턴스(modules/ai-ami)도 이 값을 쓴다."
 }
 
 variable "training_bucket_enabled" {

@@ -11,25 +11,25 @@
 
 ## 실행
 
-이 스위트는 **전달본이 들어 있는 이미지 안에서만** 돈다 (모델과 참조 215MB, Whisper
-가중치 2.8GB가 그 안에 있다). 전달본 모듈이 없는 개발 기계에서는 사유와 함께 건너뛴다.
+이 스위트는 **전달본이 들어 있는 이미지 안에서만** 돈다 (전사 모델과 참조가 그 안에 있다). 전달본 모듈이 없는
+개발 기계에서는 사유와 함께 건너뛴다. Dev 병합마다 verify job이 방금 올린 이미지로 돌리고(KAN-383), 로컬에서도
+같은 스크립트를 쓴다.
 
 ```bash
-docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src \
-    -e ACCENTURY_AI_ANALYSIS_TIMEOUT_SECONDS=600 accentury-ai:dev \
-    sh -c "pip install -q --user pytest httpx && \
-           python -m pytest tests/contract --contract-audio=/src/samples/1-5.wav"
+scripts/ai-contract-check.sh <실모델 ai 이미지>
 ```
 
-운영 이미지에는 pytest가 없어 컨테이너 안에서 ``--user``로 깔고 돈다 (비루트라 시스템
-site-packages에는 못 쓴다). 자세한 것은 ``ai/README.md``의 같은 절이다.
+스크립트가 이 디렉터리를 이미지의 ``/app/tests``에 읽기 전용으로 붙이고, 운영 이미지에 없는 pytest를
+컨테이너 안에서 ``--user``로 깐 뒤 ``--contract-audio=tests/contract/audio/1-5-polly-seoyeon.wav``로 돈다.
+자세한 것은 ``ai/README.md``의 같은 절이다.
 
 **두 가지를 맞추지 않으면 계약과 무관한 이유로 항목이 깨진다.**
 
-1. ``--contract-audio``에 실제 발화 WAV를 준다. 기본 픽스처는 합성 사인파라 내용 게이트
+1. ``--contract-audio``에 대본을 읽은 발화 WAV를 준다. 기본 픽스처는 합성 사인파라 내용 게이트
    (§4-2)에서 판정 실패로 떨어지고, 그러면 성공 경로 항목이 통째로 오탐한다. 파일은
-   문장 목록의 ``scriptKey``(아래 :data:`SCRIPT_KEY`)를 읽은 녹음이어야 한다.
-2. ``ACCENTURY_AI_ANALYSIS_TIMEOUT_SECONDS``가 정상 추론(08-30 실측 14~30초)보다 넉넉해야
+   문장 목록의 ``scriptKey``(아래 :data:`SCRIPT_KEY`)를 읽은 발화여야 한다. 레포에 있는 것은
+   그 대본을 AWS Polly로 읽힌 합성음이다(``audio/``, 실사용자 음성은 쓰지 않는다).
+2. ``ACCENTURY_AI_ANALYSIS_TIMEOUT_SECONDS``가 정상 추론과 워커 재적재보다 넉넉해야
    한다. 기본값 75초면 되지만 느린 기계에서는 올린다 - 설정은
    :meth:`app.config.Settings.from_env`로 읽으므로 환경 변수를 그대로 쓴다.
 """
@@ -66,7 +66,7 @@ SCORE_VERSION = "sv-0.3"
 
 #: 엔진이 보고해야 하는 ``modelVersion``의 앞머리 (전달본의 ``Track1Scorer.model_version``).
 #:
-#: 값을 통째로 박지 않는 이유는 그 뒤에 참조 stamp와 코드 해시, Whisper 저장소 이름이
+#: 값을 통째로 박지 않는 이유는 그 뒤에 참조 stamp와 코드 해시, 전사 모델 이름이
 #: 붙어 모델 이미지마다 달라지기 때문이다. 여기서 보는 것은 "설정이 부른 이름이 아니라
 #: 엔진이 실제로 적재한 것을 보고한다"까지다 (KAN-135).
 MODEL_VERSION_PREFIX = "track1-"

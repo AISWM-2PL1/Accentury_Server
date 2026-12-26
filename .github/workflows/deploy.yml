@@ -5,7 +5,7 @@
 # (KAN-372) GitHub 러너 안으로 옮겼다 (KAN-376).
 #
 #   Dev 푸시     -> build(현재 커밋 SHA로 두 이미지를 ECR에 push)
-#                -> verify(러너에서 compose 풀스택 스모크 + 실모델 ai 기동)
+#                -> verify(러너에서 compose 풀스택 스모크 + 실모델 ai 기동 + 실모델 계약 스위트)
 #                   verify-arm64(arm64 러너에서 backend arm64 변형으로 같은 스모크, KAN-380) -> 둘 다 통과하면 verified 태그
 #   Release 푸시 -> deploy(prod): 재빌드 없이 Dev 이력에서 ECR에 실재하는 최신 SHA를 승격 -> smoke
 #   수동 실행    -> environment를 고른다. prod는 image_tag(커밋 SHA hex, 보통 7자리)를 반영한다. 롤백 = 이전 SHA를
@@ -54,6 +54,7 @@ on:
       - 'scripts/compose-smoke.sh'
       - 'scripts/compose-smoke.backend-image.yml'
       - 'scripts/ai-image-check.sh'
+      - 'scripts/ai-contract-check.sh'
       - 'docker-compose.yml'
       - '.github/workflows/deploy.yml'
   workflow_dispatch:
@@ -149,20 +150,21 @@ jobs:
           fi
           scripts/push-images.sh
 
-  # ---- 러너 검증: 방금 올린 두 이미지 (KAN-376, KAN-380) ----
+  # ---- 러너 검증: 방금 올린 두 이미지 (KAN-376, KAN-380, KAN-383) ----
   # staging 반영과 스모크가 하던 "배포 구성으로 떠서 도는가"를 러너 안에서 본다. 모두 ECR에서 다시 받은 바로 그
   # 이미지로 돈다 - 그래야 verified 태그가 검증한 이미지를 가리킨다.
   #   1. compose 풀스택 스모크: 올린 backend 이미지 + 가짜 엔진 AI + PostgreSQL로 scripts/e2e_smoke.py.
   #      PR의 compose-smoke와 같은 스크립트(scripts/compose-smoke.sh)이고, 그쪽은 소스에서 빌드한 이미지로 돈다.
-  #   2. 실모델 ai 이미지 기동: 운영 메모리 상한 3GiB에서 워밍업을 마치고 healthy가 되는지(scripts/ai-image-check.sh).
+  #   2. 실모델 ai 이미지 기동: 운영 메모리 상한 1400MiB에서 워밍업을 마치고 healthy가 되는지(scripts/ai-image-check.sh).
   #      걸린 시간과 메모리를 실행 요약에 남긴다.
-  #   3. backend arm64 변형: arm64 러너에서 1과 같은 스모크(verify-arm64 job, KAN-380).
+  #   3. 실모델 계약 스위트: 같은 ai 이미지 안에서 ai/tests/contract(scripts/ai-contract-check.sh, KAN-383).
+  #   4. backend arm64 변형: arm64 러너에서 1과 같은 스모크(verify-arm64 job, KAN-380).
   # 하나라도 실패하면 mark-verified가 돌지 않아 verified 태그가 붙지 않고, 그 SHA는 prod로 승격되지 않는다.
   verify:
     needs: [build]
     runs-on: ubuntu-latest
-    # compose 빌드와 스모크 약 10분 + 실모델 이미지 pull과 워밍업 약 10분(healthy 대기 상한 600초) + 여유.
-    timeout-minutes: 45
+    # compose 빌드와 스모크 약 10분 + 실모델 이미지 pull과 워밍업 약 10분(healthy 대기 상한 600초) + 계약 스위트 + 여유.
+    timeout-minutes: 60
     environment: build
     env:
       IMAGE_TAG: ${{ needs.build.outputs.image_tag }}
@@ -204,12 +206,19 @@ jobs:
             echo "러너 기본 도구를 지운 뒤 $(df --output=avail -BG / | tail -1 | tr -dc 0-9)GiB"
           fi
 
-      - name: 실모델 ai 이미지 기동 (운영 메모리 상한 3GiB)
+      - name: 실모델 ai 이미지 기동 (운영 메모리 상한 1400MiB)
         env:
           AI_IMAGE: ${{ steps.ecr.outputs.registry }}/accentury/ai:${{ needs.build.outputs.image_tag }}
         run: |
           docker pull -q "$AI_IMAGE"
           scripts/ai-image-check.sh "$AI_IMAGE"
+
+      # 엔진 계약 적합성 스위트 (KAN-383). 위에서 받은 같은 이미지로 돌아 전송량이 늘지 않는다. 입력은 대본 "1|5"를
+      # Polly로 읽힌 합성음이고 실사용자 음성은 쓰지 않는다. 실패하면 이 job이 실패해 verified 태그가 붙지 않는다.
+      - name: 실모델 계약 스위트
+        env:
+          AI_IMAGE: ${{ steps.ecr.outputs.registry }}/accentury/ai:${{ needs.build.outputs.image_tag }}
+        run: scripts/ai-contract-check.sh "$AI_IMAGE"
 
   # backend 이미지의 arm64 변형 기동 (KAN-380, KAN-381 리뷰의 후속 제안). prod backend는 Fargate ARM64인데 build는
   # x86 러너에서 QEMU로 arm64 변형을 만들고, 위 verify는 amd64 변형만 띄운다. 이 job이 없으면 arm64 변형은 prod에서
@@ -257,7 +266,7 @@ jobs:
             echo "| backend arm64 변형 | 결과 |"; echo "| --- | --- |"; echo "| ${BACKEND_IMAGE##*/} ($arch) | compose 풀스택 스모크 통과 |"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # 검증 표시. verify(amd64 스모크, 실모델 기동)와 verify-arm64가 모두 통과해야 돈다.
+  # 검증 표시. verify(amd64 스모크, 실모델 기동과 계약 스위트)와 verify-arm64가 모두 통과해야 돈다.
   mark-verified:
     needs: [build, verify, verify-arm64]
     runs-on: ubuntu-latest
@@ -497,7 +506,7 @@ jobs:
             cid=$(docker compose --env-file /run/accentury/compose.env ps -q "$svc")
             if [ -z "$cid" ]; then echo "컨테이너 없음: $svc"; exit 1; fi
             st=starting
-            # 600초까지 기다린다 (KAN-22). ai 컨테이너는 Whisper 가중치 2.8GB를 올린 뒤에야 UP이라
+            # 600초까지 기다린다 (KAN-22). ai 컨테이너는 전사 모델 적재와 MFA 예열이 끝난 뒤에야 UP이라
             # (준비 상태 게이트) 스텁 시절의 300초로는 정상 기동이 시간 초과로 찍힌다.
             for i in $(seq 1 120); do
               st=$(docker inspect -f '{{.State.Health.Status}}' "$cid" 2>/dev/null || echo missing)
