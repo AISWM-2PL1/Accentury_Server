@@ -181,9 +181,11 @@ jobs:
           terraform_wrapper: false
       - name: fmt
         run: terraform fmt -check -recursive -diff infra
+      # 잠금 파일에는 apply하는 맥(darwin_arm64)의 h1 해시만 있어 -lockfile=readonly로는 리눅스 러너가 받은 provider를
+      # 맞추지 못한다. 버전은 잠금 파일대로 고정되고, 러너는 리눅스 해시를 자기 사본에만 더한다(커밋되지 않는다).
       - name: validate (bootstrap, prod)
         run: |
           for dir in infra/bootstrap infra/envs/prod; do
-            terraform -chdir="$dir" init -backend=false -input=false -lockfile=readonly >/dev/null
+            terraform -chdir="$dir" init -backend=false -input=false >/dev/null
             terraform -chdir="$dir" validate -no-color
           done
