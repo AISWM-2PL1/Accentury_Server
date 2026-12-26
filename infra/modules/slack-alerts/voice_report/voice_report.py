@@ -17,12 +17,17 @@
     진행 중    완주 전이고 마지막 객체가 30분(세션 TTL) 안
     이탈       완주 전이고 마지막 객체가 30분보다 오래됐다
     구간 소속  세션의 첫 객체 시각
+    유입       backend 로그 "세션 생성" 줄의 platform (WEB, IOS, ANDROID). 키에는 이 값이 없다
+
+유입은 최근 구간과 오늘 누적에만 붙인다 - backend 로그는 보존 기간(14일)이 지나면 없어져 전체 누적은 가를 수 없다.
+로그 조회가 실패해도 리포트는 나가고 유입 자리에 "확인 실패"라고 쓴다.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import time
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -35,6 +40,14 @@ SESSION_TTL = timedelta(minutes=30)
 # gn-2026.10.1 세션은 음성 3개만 남는다. gn-2026.09.4는 5문항 시절이다. 표에 없는 버전은 DEFAULT_ITEMS다.
 DEFAULT_ITEMS_PER_VERSION = {"gn-2026.09.4": 5, "gn-2026.10.1": 3}
 DEFAULT_ITEMS = 7
+
+# 세션 id와 platform만 꺼낸다 - 로그 원문은 Lambda로 가져오지 않는다. 문구는 backend SessionService의 로그와 맞춘다.
+PLATFORM_QUERY = r"""filter @message like /세션 생성 sessionId=/
+| parse @message /sessionId=(?<sid>s_\S+) platform=(?<pf>\S+)/
+| filter ispresent(sid)
+| display sid, pf"""
+QUERY_LIMIT = 100_000  # Logs Insights가 한 조회에서 주는 최대 행 수
+QUERY_TIMEOUT_SECONDS = 60
 
 
 @dataclass
@@ -99,6 +112,7 @@ class Stats:
     wav: int = 0
     json: int = 0
     regions: Counter = field(default_factory=Counter)
+    platforms: Counter = field(default_factory=Counter)
 
     @property
     def completion_rate(self) -> float | None:
@@ -106,9 +120,10 @@ class Stats:
         return None if decided == 0 else self.completed / decided
 
 
-def summarize(sessions, now: datetime, items_per_version: dict[str, int], default_items: int) -> Stats:
+def summarize(sessions: dict[str, Session], now: datetime, items_per_version: dict[str, int], default_items: int,
+              platforms: dict[str, str] | None = None) -> Stats:
     st = Stats()
-    for s in sessions:
+    for session_id, s in sessions.items():
         st.sessions += 1
         if s.consented:
             st.consented += 1
@@ -123,6 +138,7 @@ def summarize(sessions, now: datetime, items_per_version: dict[str, int], defaul
         st.wav += s.wav
         st.json += s.json
         st.regions[s.region] += 1
+        st.platforms[(platforms or {}).get(session_id)] += 1
     return st
 
 
@@ -151,19 +167,30 @@ def _line(label: str, st: Stats) -> str:
             f" / 완주율 {_rate(st)} / WAV {st.wav}, JSON {st.json}")
 
 
+def _platform_line(st: Stats, known: bool) -> str:
+    if not known:
+        return "    유입: 확인 실패 (backend 로그 조회 오류)"
+    web, ios, android = (st.platforms[p] for p in ("WEB", "IOS", "ANDROID"))
+    unknown = st.sessions - web - ios - android
+    return (f"    유입: 웹 {web}, 앱 {ios + android} (iOS {ios}, Android {android})"
+            + (f", 확인 안 됨 {unknown}" if unknown else ""))
+
+
 def _clock(day: datetime, t: datetime) -> str:
     """day 기준의 시각 표기 - 그날이 끝나는 자정은 다음 날 00:00이 아니라 24:00으로 쓴다."""
     return "24:00" if t.date() > day.date() else t.strftime("%H:%M")
 
 
 def build_message(env: str, recent: Stats, today: Stats, total: Stats,
-                  start: datetime, end: datetime, day_start: datetime) -> dict:
+                  start: datetime, end: datetime, day_start: datetime, platforms_known: bool) -> dict:
     span = f"{start.strftime('%H:%M')}~{_clock(start, end)}"
     regions = ", ".join(f"{r} {n}" for r, n in sorted(recent.regions.items(), key=lambda x: (-x[1], x[0]))) or "없음"
     description = "\n".join([
         _line(f"{'밤사이' if end.hour == 8 else '최근 2시간'} ({span})", recent),
+        _platform_line(recent, platforms_known),
         f"    지역: {regions}",
         _line(f"오늘 누적 ({day_start.strftime('%m-%d')} 00:00~{_clock(day_start, end)})", today),
+        _platform_line(today, platforms_known),
         _line("전체 누적", total),
         "",
         "동의는 WAV가 있는 세션, 미동의는 JSON만 있는 세션입니다. 완주율 = 완주 / (완주 + 이탈)이고 진행 중은 뺍니다.",
@@ -181,19 +208,21 @@ def build_message(env: str, recent: Stats, today: Stats, total: Stats,
 
 
 def report(objects, env: str, prefix: str, now: datetime,
-           items_per_version: dict[str, int] | None = None, default_items: int = DEFAULT_ITEMS) -> dict:
+           items_per_version: dict[str, int] | None = None, default_items: int = DEFAULT_ITEMS,
+           platforms: dict[str, str] | None = None) -> dict:
+    """platforms: sessionId -> platform. None이면 로그 조회 실패로 보고 유입 자리에 그렇게 쓴다."""
     items_per_version = DEFAULT_ITEMS_PER_VERSION if items_per_version is None else items_per_version
-    sessions = list(collect(objects, prefix).values())
+    sessions = collect(objects, prefix)
     start, end, day_start = windows(now)
 
     def within(lo, hi):
-        return [s for s in sessions if lo <= s.first < hi]
+        return {i: s for i, s in sessions.items() if lo <= s.first < hi}
 
     now_local = now.astimezone(KST)
-    recent = summarize(within(start, end), now_local, items_per_version, default_items)
-    today = summarize(within(day_start, end), now_local, items_per_version, default_items)
-    total = summarize([s for s in sessions if s.first < end], now_local, items_per_version, default_items)
-    return build_message(env, recent, today, total, start, end, day_start)
+    recent = summarize(within(start, end), now_local, items_per_version, default_items, platforms)
+    today = summarize(within(day_start, end), now_local, items_per_version, default_items, platforms)
+    total = summarize({i: s for i, s in sessions.items() if s.first < end}, now_local, items_per_version, default_items)
+    return build_message(env, recent, today, total, start, end, day_start, platforms is not None)
 
 
 def _list_objects(s3, bucket: str, prefix: str):
@@ -201,6 +230,36 @@ def _list_objects(s3, bucket: str, prefix: str):
     for page in paginator.paginate(Bucket=bucket, Prefix=prefix + "/"):
         for obj in page.get("Contents", []):
             yield obj["Key"], obj["LastModified"].astimezone(KST)
+
+
+def fetch_platforms(logs, log_group: str, now: datetime, sleep=time.sleep) -> dict[str, str]:
+    """오늘 리포트에 들 수 있는 세션의 sessionId -> platform. 완료되지 않으면 예외를 낸다."""
+    _, _, day_start = windows(now)
+    # 자정 전에 만든 세션이 자정 뒤에 첫 답안을 낼 수 있어 세션 TTL만큼 앞에서 시작한다.
+    query_id = logs.start_query(
+        logGroupName=log_group,
+        startTime=int((day_start - SESSION_TTL).timestamp()),
+        endTime=int(now.timestamp()),
+        queryString=PLATFORM_QUERY,
+        limit=QUERY_LIMIT,
+    )["queryId"]
+    for _ in range(QUERY_TIMEOUT_SECONDS):
+        page = logs.get_query_results(queryId=query_id)
+        if page["status"] not in ("Scheduled", "Running"):
+            break
+        sleep(1)
+    if page["status"] != "Complete":
+        raise RuntimeError(f"로그 조회가 끝나지 않았습니다: {page['status']}")
+
+    platforms: dict[str, str] = {}
+    while True:
+        for row in page["results"]:
+            fields = {c["field"]: c["value"] for c in row}
+            platforms[fields["sid"]] = fields["pf"]
+        token = page.get("nextToken")
+        if not token:
+            return platforms
+        page = logs.get_query_results(queryId=query_id, nextToken=token)
 
 
 def handler(event, context):
@@ -213,7 +272,12 @@ def handler(event, context):
     default_items = int(os.environ.get("DEFAULT_ITEMS") or DEFAULT_ITEMS)
 
     now = datetime.now(KST)
-    message = report(_list_objects(boto3.client("s3"), bucket, env), env, env, now, items, default_items)
+    try:
+        platforms = fetch_platforms(boto3.client("logs"), os.environ["BACKEND_LOG_GROUP"], now)
+    except Exception as e:  # 유입은 덧붙이는 정보다 - 어떤 실패든 리포트 자체를 막지 않는다.
+        print(json.dumps({"platform_lookup_failed": repr(e)}, ensure_ascii=False))
+        platforms = None
+    message = report(_list_objects(boto3.client("s3"), bucket, env), env, env, now, items, default_items, platforms)
     boto3.client("sns").publish(TopicArn=topic, Message=json.dumps(message, ensure_ascii=False))
     print(json.dumps({"published": message["content"]["title"]}, ensure_ascii=False))
     return {"title": message["content"]["title"]}
