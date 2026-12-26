@@ -4,7 +4,7 @@ import json
 import unittest
 from datetime import datetime
 
-from voice_report import KST, collect, parse_key, report, windows
+from voice_report import KST, collect, fetch_platforms, parse_key, report, windows
 
 
 def t(day, hh, mm=0):
@@ -81,7 +81,9 @@ class ReportTest(unittest.TestCase):
             + consented("s_later", SEVEN, t(13, 14, 0, ))                        # 발송 시각 이후 시작 - 어디에도 안 셈
             + [("other/SEOUL/gn-2026.10.2/s_other/v1/a.wav", t(13, 13))]
         )
-        self.msg = report(self.objs, "prod", "prod", t(13, 14, 0))
+        self.platforms = {"s_done": "WEB", "s_nc": "IOS", "s_quit": "ANDROID", "s_live": "null",
+                          "s_morning": "WEB", "s_bounced": "WEB"}  # s_bounced: 답안 없이 나간 세션 - 안 셈
+        self.msg = report(self.objs, "prod", "prod", t(13, 14, 0), platforms=self.platforms)
         self.text = self.msg["content"]["description"]
 
     def test_chatbot_custom_notification_shape(self):
@@ -94,9 +96,24 @@ class ReportTest(unittest.TestCase):
     def test_counts_per_range(self):
         lines = self.text.splitlines()
         self.assertIn("세션 4 (동의 2, 미동의 2) / 완주 2, 이탈 1, 진행 중 1 / 완주율 67%", lines[0])
-        self.assertIn("지역: SEOUL 3, GYEONGNAM 1", lines[1])
-        self.assertIn("세션 5 (동의 3, 미동의 2) / 완주 3, 이탈 1, 진행 중 1 / 완주율 75%", lines[2])
-        self.assertIn("세션 6 (동의 4, 미동의 2) / 완주 4, 이탈 1, 진행 중 1 / 완주율 80%", lines[3])
+        self.assertIn("지역: SEOUL 3, GYEONGNAM 1", lines[2])
+        self.assertIn("세션 5 (동의 3, 미동의 2) / 완주 3, 이탈 1, 진행 중 1 / 완주율 75%", lines[3])
+        self.assertIn("세션 6 (동의 4, 미동의 2) / 완주 4, 이탈 1, 진행 중 1 / 완주율 80%", lines[5])
+
+    def test_platform_lines_for_recent_and_today_only(self):
+        lines = self.text.splitlines()
+        self.assertEqual(lines[1].strip(), "유입: 웹 1, 앱 2 (iOS 1, Android 1), 확인 안 됨 1")
+        self.assertEqual(lines[4].strip(), "유입: 웹 2, 앱 2 (iOS 1, Android 1), 확인 안 됨 1")
+        self.assertEqual(self.text.count("유입:"), 2)
+
+    def test_unknown_is_hidden_when_every_session_is_matched(self):
+        msg = report(consented("s_a", SEVEN, t(13, 13)), "prod", "prod", t(13, 14), platforms={"s_a": "WEB"})
+        self.assertNotIn("확인 안 됨", msg["content"]["description"])
+
+    def test_lookup_failure_keeps_the_report(self):
+        text = report(self.objs, "prod", "prod", t(13, 14))["content"]["description"]
+        self.assertEqual(text.count("유입: 확인 실패"), 2)
+        self.assertIn("세션 4 (동의 2, 미동의 2)", text)
 
     def test_zero_sessions_still_reports(self):
         msg = report([], "prod", "prod", t(13, 10))
@@ -113,6 +130,41 @@ class ReportTest(unittest.TestCase):
         body = json.dumps(self.msg, ensure_ascii=False)
         for needle in ("s_done", "s_nc", "s_quit", "a_0", "v1", "w1"):
             self.assertNotIn(needle, body)
+
+
+class FakeLogs:
+    def __init__(self, pages):
+        self.pages, self.started, self.tokens = list(pages), None, []
+
+    def start_query(self, **kw):
+        self.started = kw
+        return {"queryId": "q"}
+
+    def get_query_results(self, queryId, nextToken=None):
+        self.tokens.append(nextToken)
+        return self.pages.pop(0) if len(self.pages) > 1 else self.pages[0]
+
+
+def row(sid, pf):
+    return [{"field": "sid", "value": sid}, {"field": "pf", "value": pf}]
+
+
+class FetchPlatformsTest(unittest.TestCase):
+    def test_waits_then_follows_pages(self):
+        logs = FakeLogs([
+            {"status": "Running", "results": [row("s_partial", "WEB")]},
+            {"status": "Complete", "results": [row("s_a", "WEB")], "nextToken": "n"},
+            {"status": "Complete", "results": [row("s_b", "IOS")]},
+        ])
+        self.assertEqual(fetch_platforms(logs, "/g", t(13, 14), sleep=lambda _: None), {"s_a": "WEB", "s_b": "IOS"})
+        self.assertEqual(logs.tokens, [None, None, "n"])
+        self.assertEqual(logs.started["startTime"], int(t(12, 23, 30).timestamp()))
+        self.assertEqual(logs.started["endTime"], int(t(13, 14).timestamp()))
+
+    def test_failed_or_stuck_query_raises(self):
+        for status in ("Failed", "Running"):
+            with self.assertRaises(RuntimeError):
+                fetch_platforms(FakeLogs([{"status": status, "results": []}]), "/g", t(13, 14), sleep=lambda _: None)
 
 
 if __name__ == "__main__":

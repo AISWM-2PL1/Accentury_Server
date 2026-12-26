@@ -411,6 +411,23 @@ data "aws_iam_policy_document" "report" {
     }
   }
 
+  # 세션의 유입(웹, iOS, Android)은 S3 키에 없어 backend의 "세션 생성" 로그에서 조회한다. 조회 시작은 이 로그 그룹만 된다.
+  statement {
+    sid     = "QueryBackendLogs"
+    actions = ["logs:StartQuery"]
+    resources = [
+      "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${var.backend_log_group_name}",
+      "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${var.backend_log_group_name}:*",
+    ]
+  }
+
+  # 리소스 수준 권한이 없는 동작이라 "*"다. 조회 ID를 알아야 결과를 읽을 수 있다.
+  statement {
+    sid       = "ReadQueryResults"
+    actions   = ["logs:GetQueryResults"]
+    resources = ["*"]
+  }
+
   statement {
     sid       = "PublishReport"
     actions   = ["sns:Publish"]
@@ -453,14 +470,16 @@ resource "aws_lambda_function" "report" {
   source_code_hash = data.archive_file.report[0].output_base64sha256
   # 매번 버킷 전체를 나열해 실행 시간이 객체 수에 비례한다. 객체 약 12만 개에서 256MB/120초가 타임아웃 나서
   # 1024MB(CPU도 함께 는다)/600초로 올렸다. 1024MB에서 39초였다.
-  timeout          = 600
-  memory_size      = 1024
+  timeout     = 600
+  memory_size = 1024
 
   environment {
     variables = {
       REPORT_ENV   = var.env
       VOICE_BUCKET = var.voice_bucket_name
       TOPIC_ARN    = aws_sns_topic.report[0].arn
+
+      BACKEND_LOG_GROUP = var.backend_log_group_name
     }
   }
 

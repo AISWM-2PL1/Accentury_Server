@@ -33,6 +33,11 @@ variable "voice_bucket_name" {
   description = "음성 전용 버킷 이름 (bootstrap/voice.tf). 리포트 Lambda가 <env>/ 접두만 나열한다."
 }
 
+variable "backend_log_group_name" {
+  type        = string
+  description = "backend 로그 그룹 이름 (fargate 모듈 log_group_name). 리포트 Lambda가 세션의 platform(웹, iOS, Android)을 여기서 조회한다."
+}
+
 variable "log_retention_days" {
   type        = number
   description = "리포트 Lambda 로그 보존 일수."

@@ -256,6 +256,7 @@ module "slack_alerts" {
   ai_asg_name             = module.ai_host.asg_name
   report_enabled          = var.voice_report_enabled
   voice_bucket_name       = local.voice_bucket_name
+  backend_log_group_name  = module.fargate.log_group_name
   # 채널 설정은 채널당 계정에 하나뿐이라 한 환경만 갖는다 - 그 환경이 다른 환경의 토픽까지 붙인다.
   channel_configs_enabled = var.slack_channel_configs_enabled
   infra_alerts_peer_envs  = var.slack_infra_alerts_peer_envs

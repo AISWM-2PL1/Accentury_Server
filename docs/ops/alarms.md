@@ -232,8 +232,8 @@ Terraform이 못 한다.
 
 ### 응시 현황 리포트의 숫자 정의
 
-`voice_report/voice_report.py`가 정의한다. 음성 버킷의 키와 `LastModified`만 본다. Lambda 역할에는
-`prod/` 접두의 `s3:ListBucket`만 있고 `GetObject`가 없다. 음성 버킷 정책은 List를 거부하지 않으므로 bootstrap은 바꾸지 않는다.
+`voice_report/voice_report.py`가 정의한다. 세션 수는 음성 버킷의 키와 `LastModified`만 보고 센다. Lambda 역할의 S3 권한은
+`prod/` 접두의 `s3:ListBucket`뿐이고 `GetObject`가 없다. 유입 구분용으로 backend 로그 그룹의 조회 권한(`logs:StartQuery`)이 따로 있다. 음성 버킷 정책은 List를 거부하지 않으므로 bootstrap은 바꾸지 않는다.
 
 | 값 | 정의 |
 | --- | --- |
@@ -242,9 +242,14 @@ Terraform이 못 한다.
 | 완주 | 서로 다른 문항(itemId) 수가 그 버전의 기록 문항 수 이상. 기본 7, `gn-2026.10.1`은 3(단어 정오 기록 전), `gn-2026.09.4`는 5 |
 | 진행 중 / 이탈 | 완주 전이고 마지막 객체가 30분(세션 TTL) 안이면 진행 중, 아니면 이탈 |
 | 완주율 | 완주 / (완주 + 이탈) |
+| 유입 | backend 로그 "세션 생성" 줄의 `platform`. 웹은 `WEB`, 앱은 `IOS`와 `ANDROID`. 로그에서 못 찾은 세션은 "확인 안 됨"이다 |
 | 구간 소속 | 세션의 첫 객체 시각. 08시 리포트는 00~08시, 00시(24시) 리포트의 "오늘"은 막 끝난 날 |
 
 `_no-audio`가 아닌 다른 밑줄 조각(`_learning` 등, 학습 기능의 음성)은 레벨테스트 세션이 아니라 세지 않는다. 학습 녹음은 이 리포트에 나오지 않는다.
+
+유입은 최근 구간과 오늘 누적에만 나온다. backend 로그 보존이 14일이라 전체 누적은 가를 수 없다. 로그 조회가 실패하면
+리포트는 그대로 가고 유입 자리에 "확인 실패"가 뜬다. 스토어 앱과 TestFlight 같은 테스트 빌드는 구분하지 못한다.
+backend의 "세션 생성" 로그 문구를 바꾸면 `voice_report.py`의 `PLATFORM_QUERY`도 함께 바꾼다.
 
 새 레벨테스트 버전이 7문항이 아니면 `voice_report.py`의 `DEFAULT_ITEMS_PER_VERSION`에 더한다. 세션 시작만 하고
 문항을 하나도 내지 않은 방문자는 S3에 흔적이 없어 세지 않는다.
@@ -314,5 +319,6 @@ CloudWatch 표준 경보는 개당 월 0.10달러, 지표 math 경보는 지표 
 합산 월 5달러 안팎이라 상시 켜 둔다. 그 뒤 더해진 경보(관측성 6종. KAN-201의 `ai-alb-no-healthy-host`는 KAN-381에서 없앴다)와 지표의 몫은 [observability.md](./observability.md)의 비용을 본다.
 
 슬랙 알림의 EventBridge 규칙과 Scheduler, Lambda(리포트 하루 9회 + 스케일 이벤트마다 1회, 수 초), SNS는 모두 무료 한도 안이다.
+리포트의 유입 조회(Logs Insights)는 읽은 양만큼 과금된다. 하루 9회, 한 번에 0.1MB 안팎(2026-12-26)이라 월 0.01달러 미만이다.
 GuardDuty 결과 규칙(KAN-310)도 AWS 서비스가 기본 버스에 내는 이벤트라 EventBridge 요금이 없다. 전달 실패 경보는 prod에
 1개라 월 0.10달러다.
