@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 #: ``detail.stageMs``에 옛 이름(``stt``, ``mfa``, ``score``)으로 싣고 있어 워커가 이 이름으로 옮긴다
 #: (KAN-293, ``app.track1._stage_ms``). ``f77011c``부터는 전달본이 이 다섯 이름으로 직접 싣는다.
 MODEL_STAGES = (
-    "transcribe",  # 전사 (Whisper)
+    "transcribe",  # 전사 (Zipformer)
     "gate",        # 내용 게이트 판정
     "align",       # 정렬 (MFA)
     "f0",          # F0 추출

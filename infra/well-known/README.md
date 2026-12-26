@@ -1,21 +1,17 @@
 # App Link 검증 파일
 
 `https://accentury.app/t?c=...` 링크를 브라우저가 아니라 앱이 받게 하려면, 그 도메인이
-"이 앱을 인정한다"고 공개적으로 선언해야 한다. 그 선언이 여기 있는 두 파일이고, 각 환경의
+"이 앱을 인정한다"고 공개적으로 선언해야 한다. 그 선언이 여기 있는 두 파일이고, prod
 웹 S3 버킷 루트 `/.well-known/` 아래에 그대로 올라간다.
 
 ```
 infra/well-known/
   prod/.well-known/assetlinks.json                  accentury.app 용 (릴리스 지문 1개)
   prod/.well-known/apple-app-site-association       accentury.app 용
-  staging/.well-known/assetlinks.json               staging 도메인 용 (릴리스 + 디버그 지문)
-  staging/.well-known/apple-app-site-association    staging 도메인 용 (prod와 내용 동일)
 ```
 
-환경 디렉터리가 그 환경에 올라갈 것 전부를 들고 있다. AASA 두 벌이 글자까지 같은데도 복사본을
-둔 이유는 게시 스크립트가 `infra/well-known/<env>/.well-known/`을 통째로 올리는 한 곳만
-보게 하기 위해서다 - 심볼릭 링크나 "prod 것을 staging에도" 같은 예외를 두면, 나중에 두 환경의
-경로가 갈라져야 할 때(예: staging만 `/t-beta`를 여는 경우) 그 예외부터 풀어야 한다.
+환경 디렉터리가 그 환경에 올라갈 것 전부를 들고 있다. 환경은 prod 하나라 디렉터리도 `prod/` 하나이고,
+게시 스크립트는 `infra/well-known/prod/.well-known/`을 통째로 올린다.
 
 **JSON에는 주석을 쓸 수 없다.** AASA는 `components` 항목의 `comment` 필드에 한 줄 설명을 달 수 있지만(애플이 무시하는 필드다) `assetlinks.json`은 그런 자리도 없다. 그래서 왜 그 값인지는 전부 이 파일에 적는다.
 
@@ -50,7 +46,7 @@ Accentury_App `ios/Accentury/Config/Local.xcconfig`의 팀 ID는 gitignore돼 �
 
 ## 어긋나면 링크가 조용히 죽는 자리들
 
-같은 사실(호스트 2개, 경로 `/t`, `/t/`)이 여러 파일에 흩어져 있다. 한쪽만 고치면 컴파일도
+같은 사실(호스트 `accentury.app`, 경로 `/t`, `/t/`)이 여러 파일에 흩어져 있다. 한쪽만 고치면 컴파일도
 테스트도 통과하는데 링크만 안 열리므로, 각 짝을 테스트가 붙들고 있다.
 
 | 무엇 | 어디 | 붙들고 있는 테스트 |
@@ -72,7 +68,7 @@ CloudFront Function이 "마지막 경로 조각에 점이 없으면 `/index.html
 
 ## 지문은 어디서 오는가
 
-### 릴리스 지문 (prod, staging 공통)
+### 릴리스 지문
 
 `~/keys/accentury-release.jks`의 인증서 SHA-256이다.
 정본은 Accentury_App `docs/wiki/android-release-signing.md` §1의 표다.
@@ -97,26 +93,18 @@ Accentury_App `.github/workflows/app-release.yml`의 서명 스텝이 `apksigner
 > 않아서 원인을 찾기 어려운 부류다. 우리는 이 키스토어를 PEPK로 올려 지문이 그대로 유지되는 쪽을
 > 권하고 있다 (Accentury_App `docs/wiki/android-release-signing.md` §6).
 
-### 디버그 지문 (staging 전용)
+### 디버그 지문
 
-이성주 맥의 `~/.android/debug.keystore` 인증서다. 안드로이드 SDK가 만드는 고정 비밀번호
-키스토어(`android`)라 비밀이 아니다.
+디버그 키(`~/.android/debug.keystore`)의 지문을 담은 검증 파일은 없다. prod `assetlinks.json`에는 릴리스 지문
+하나뿐이라, 디버그 키로 서명한 빌드는 어느 도메인에서도 App Link 검증을 통과하지 못한다.
 
-```bash
-"/Applications/Android Studio.app/Contents/jbr/Contents/Home/bin/keytool" \
-  -list -v -alias androiddebugkey -keystore ~/.android/debug.keystore -storepass android
-```
-
-**staging에만 넣는다.** 디버그 키는 그 맥에 있는 사람 누구나 그 키로 서명한 아무 APK를 만들 수
-있다는 뜻이고, 그런 빌드가 prod 도메인의 링크를 자동으로 가져가면 곤란하다. staging은 팀이
-릴리스 전에 링크 탭 흐름을 실제로 밟아 보라고 있는 환경이라 그 위험을 받아들인다.
-팀원이 늘어 각자 기기에서 확인해야 하면 그 사람의 디버그 지문을 staging 배열에 **추가**한다
-(배열이라 여러 개가 공존한다).
+**디버그 지문은 prod에 넣지 않는다.** 디버그 키스토어는 안드로이드 SDK가 고정 비밀번호(`android`)로 만드는 것이라
+그 맥에 있는 사람 누구나 그 키로 서명한 아무 APK를 만들 수 있고, 그런 빌드가 prod 도메인의 링크를 자동으로 가져가면
+곤란하다. `infra/modules/edge/spa-rewrite.test.mjs`가 prod `assetlinks.json`에 릴리스 지문 하나만 있는지 검사한다.
 
 ## 게시
 
 ```bash
-scripts/publish-well-known.sh staging
 scripts/publish-well-known.sh prod
 ```
 

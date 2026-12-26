@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # App Link 검증 파일을 환경의 웹 버킷에 올린다 (KAN-32 4단계).
 #
-#   scripts/publish-well-known.sh staging
 #   scripts/publish-well-known.sh prod
 #
 # ── 왜 배포 파이프라인이 아니라 손으로 도는 스크립트인가 ──────────────────────
@@ -46,7 +45,7 @@ trap on_error ERR
 
 usage() {
   cat <<'USAGE'
-사용법: scripts/publish-well-known.sh <staging|prod>
+사용법: scripts/publish-well-known.sh prod
 
   infra/well-known/<env>/.well-known/ 아래 두 파일을 그 환경의 웹 S3 버킷에 올리고,
   CloudFront를 무효화한 뒤 도메인으로 실제 응답을 받아 로컬 파일과 대조한다.
@@ -56,7 +55,6 @@ usage() {
   CLOUDFRONT_DISTRIBUTION_ID 무효화할 배포 ID
 
 예:
-  scripts/publish-well-known.sh staging
   WEB_BUCKET=... CLOUDFRONT_DISTRIBUTION_ID=... scripts/publish-well-known.sh prod
 USAGE
 }
@@ -72,10 +70,9 @@ fi
 
 ENV_NAME="$1"
 case "$ENV_NAME" in
-  staging) DOMAIN="xxa4wqi37strbf.accentury.app" ;;
   prod) DOMAIN="accentury.app" ;;
   *)
-    echo "오류: 환경은 staging 또는 prod다 (받은 값: $ENV_NAME)" >&2
+    echo "오류: 환경은 prod 하나다 (받은 값: $ENV_NAME)" >&2
     exit 2
     ;;
 esac

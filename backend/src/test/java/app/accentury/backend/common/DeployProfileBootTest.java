@@ -37,9 +37,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * GetSecretValue 응답을 돌려주고, 플러그인의 {@code secretsManagerEndpoint}로 그리 보낸다.
  * <p>
  * 이렇게까지 하는 이유는 이 경로가 <b>배포에서만</b> 켜지기 때문이다. 플러그인을 끄고 wrapper만
- * 검증하면 시크릿 JSON 파싱(Jackson 3, Java 17+ 멀티릴리스 클래스)과 자격 증명 주입이 staging
- * 재구축 때까지 한 번도 실행되지 않는다 (Codex 리뷰 P1). 실제 AWS 호출(IAM, 회전)은 재구축에서
- * 실증한다.
+ * 검증하면 시크릿 JSON 파싱(Jackson 3, Java 17+ 멀티릴리스 클래스)과 자격 증명 주입이 실제
+ * 배포 때까지 한 번도 실행되지 않는다 (Codex 리뷰 P1). 실제 AWS 호출(IAM, 회전)은 배포에서
+ * 확인한다.
  * <p>
  * {@code PostgresTestcontainer}를 import하지 않는 것은 의도다 - {@code @ServiceConnection}이 URL과
  * 드라이버를 pgjdbc로 덮어써 wrapper 경로가 검증되지 않는다. 대신 같은 컨테이너의 접속 정보로
@@ -51,12 +51,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
         "accentury.analysis.ai-token=deploy-profile-boot-test-internal-token-0123456789",
         // CloudWatch 내보내기(KAN-36)는 배포 프로파일이 켜지만 테스트에는 올릴 곳도 자격 증명도 없다.
         "management.cloudwatch.metrics.export.enabled=false",
-        // SSM ACCENTURY_TRUSTEDPROXIES와 같은 한 줄 형태 - staging VPC CIDR.
+        // SSM ACCENTURY_TRUSTEDPROXIES와 같은 한 줄 형태 - VPC CIDR.
         "accentury.trusted-proxies=10.1.0.0/16",
         "accentury.admin.token=deploy-profile-boot-test-token-0123456789",
-        "accentury.result.web-test-url=https://staging.accentury.app/t?c=kko_share",
+        "accentury.result.web-test-url=https://env.example.test/t?c=kko_share",
         // 등급 이미지 기준 URL (KAN-132) - 배포 프로파일 필수값.
-        "accentury.result.asset-base-url=https://staging.accentury.app/share",
+        "accentury.result.asset-base-url=https://env.example.test/share",
         "accentury.share.kakao-admin-key=0123456789abcdef0123456789abcdef",
         // 계정 인증 (KAN-223) - 배포 프로파일 필수값. IdP 값은 콘솔에서 받기 전의 자리 표시 값 그대로다.
         "accentury.auth.jwt-secret=deploy-profile-boot-test-jwt-secret-0123456789",

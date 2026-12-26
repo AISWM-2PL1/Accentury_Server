@@ -100,6 +100,7 @@
   **지금 (2026-10-29)**: secrets는 staging 28개, prod 29개다(`modules/config/outputs.tf`의 `parameter_names`). 태스크 역할에는
   음성 버킷 PutObject(KAN-269)와 prod 번역 기록 PutObject(KAN-266)가 더 붙었다. 지금 목록은 [`docs/ops/secrets-ssm.md`](../ops/secrets-ssm.md)와 [`docs/ops/backend.md`](../ops/backend.md).
   **지금 (2026-12-14)**: KAN-382에서 `SPRING_DATA_REDIS_HOST`, `SPRING_DATA_REDIS_PASSWORD`가 빠져 staging 26개, prod 27개다.
+  **지금 (2026-12-20)**: KAN-379에서 `infra/envs/staging`을 지워 prod 27개만 남았다.
 - **backend 태스크도 퍼블릭 서브넷 + 퍼블릭 IP, VPC 엔드포인트 없음 (KAN-165)**: ECR, SSM,
   Secrets Manager, CloudWatch에 닿으려면 사설 서브넷에서는 NAT(KAN-121이 뺌) 또는 VPC
   엔드포인트 5종(ecr.api, ecr.dkr, logs, ssm, secretsmanager - 개당 시간당 0.013달러, 월
@@ -129,7 +130,7 @@
   ECS Exec)는 여전히 두지 않는다.
 - **배포 역할의 태스크 정의 권한 범위 (KAN-165)**: AWS 서비스 권한 레퍼런스 기준
   RegisterTaskDefinition만 리소스 수준 권한을 지원해 이 환경 패밀리로 좁혔다. Describe와 Deregister와
-  List는 `*`뿐이라 staging 역할이 prod 리비전을 deregister할 수 있는 표면이 남는데, 삭제가 아니라
+  List는 `*`뿐이라 다른 환경의 배포 역할이 있으면 prod 리비전을 deregister할 수 있는 표면이 남는데, 삭제가 아니라
   INACTIVE 전환이고 도는 서비스에 영향이 없어 수용한다.
 - **보안 그룹 description의 옛 문구 (KAN-165)**: alb, rds, ai SG의 description에 "ec2-sg"가
   남아 있다. description은 교체 강제 속성이고 이름이 고정이라(같은 이름을 먼저 만들 수
@@ -205,8 +206,8 @@
   파일 배치 경로에 한해 깨졌지만, 성립시키려던 AC 둘(재부팅 자동 기동, 두 환경
   같은 파일)은 그대로다 - 파일의 정본은 여전히 Terraform이고 S3는 전달만 한다.
 - **ssm_prefix는 env와 결합** (2026-08-26): envs 변수 validation이 `/accentury/{env}`와
-  정확히 같은지 plan에서 세운다. prod tfvars에 staging 접두사를 잘못 적으면 prod EC2
-  역할이 staging 경로를 읽게 되기 때문이다. compute의 인스턴스 precondition도 config가
+  정확히 같은지 plan에서 세운다. tfvars에 다른 환경의 접두사를 잘못 적으면 EC2
+  역할이 다른 환경의 경로를 읽게 되기 때문이다. compute의 인스턴스 precondition도 config가
   만든 이름이 같은 접두사 아래에 있는지 본다.
 - **env 파일은 tmpfs(/run)**: 재부팅마다 SSM에서 다시 읽으므로 "마지막으로
   반영된 태그"의 정본은 SSM이고, 호스트에 낡은 env 사본이 쌓이지 않는다. docker의
@@ -234,8 +235,8 @@
   감지해 `server.forward-headers-strategy`를 `NATIVE`로 켜고, Tomcat RemoteIpValve가 XFF로 `remoteAddr`를 엣지
   IP로 먼저 바꿔 놓아 `ClientIps`가 신뢰 프록시 뒤라는 것을 몰랐다. backend `application.yml`에서 `none`으로
   고정했다 (`ForwardHeadersBootTest`가 실제 Tomcat으로 재현한다).
-- **Spring 프로파일 이름은 `deploy`** (KAN-129): staging과 prod가 같은 이름을 쓴다.
-  환경 이름을 프로파일로 쓰면 `application-staging.yml` 같은 환경별 파일이 생길 여지가
+- **Spring 프로파일 이름은 `deploy`** (KAN-129): 배포된 환경은 모두 같은 이름을 쓴다.
+  환경 이름을 프로파일로 쓰면 `application-prod.yml` 같은 환경별 파일이 생길 여지가
   남아 "환경 간 차이는 tfvars와 SSM 값뿐"이 깨진다.
 - **SSM 파라미터는 Terraform 소유, IMAGE_TAG만 예외** (KAN-129): 값이 모듈 출력에서
   오므로 코드가 정본이다. IMAGE_TAG는 배포마다 바뀌어 Terraform이 소유하면 매 배포가
@@ -277,6 +278,7 @@
   오탐과 임계값을 staging에서 먼저 봐야 하고, 두 환경 구조를 같게 유지한다. 월 8달러를
   감수한다.
   **지금 (2026-10-29)**: 규칙이 6개로 늘어 환경당 월 약 11달러다(KAN-244).
+  **지금 (2026-12-12)**: staging을 없애(KAN-372) WAF는 prod 하나다.
 - **backend 태스크 0.5 vCPU / 2 GB (2026-08-28 확정, KAN-165)**: 힙은 2 GB의 75%(1.5 GB,
   `backend/Dockerfile` MaxRAMPercentage)이고 나머지가 네이티브 영역이다. EC2 시절의
   compose `mem_limit: 1g`(KAN-120 실측 권고 하한 - t3.small 2GB를 OS, docker와 나눴다)보다
@@ -324,7 +326,15 @@
 
 #### 이미지는 한 번만 빌드하고 prod는 승격만 한다 (KAN-128)
 
-이미지는 Dev 푸시에서 한 번만 만들고 prod는 staging에서 검증된 그 SHA를 고른다(2026-08-17 확정, deploy.yml 머리 주석). prod에서 재빌드하면 staging 검증이 무의미해진다. staging 검증 표시는 SSM 교차 읽기 대신 ECR 태그 `verified-<sha>`로 남긴다(Codex P1). prod 역할의 ECR 조회 권한만으로 확인되고, IMMUTABLE이 새 태그 추가는 허용하기 때문이다. Release의 후보 SHA에 표시가 없으면 더 오래된 SHA로 건너뛰지 않고 실패한다. 서버 변경이 조용히 빠지는 것을 막기 위해서다.
+이미지는 Dev 푸시에서 한 번만 만들고 prod는 검증된 그 SHA를 고른다(2026-08-17 확정, deploy.yml 머리 주석). 검증은 처음에 staging 반영과 스모크였고, 2026-12 KAN-376부터는 GitHub 러너의 compose 풀스택 스모크와 실모델 ai 기동이다. KAN-380(2026-12-26)이 arm64 러너의 backend arm64 변형 스모크를 더했다. prod에서 재빌드하면 검증이 무의미해진다. 검증 표시는 SSM 교차 읽기 대신 ECR 태그 `verified-<sha>`로 남긴다(Codex P1). prod 역할의 ECR 조회 권한만으로 확인되고, IMMUTABLE이 새 태그 추가는 허용하기 때문이다. Release의 후보 SHA에 표시가 없으면 더 오래된 SHA로 건너뛰지 않고 실패한다. 서버 변경이 조용히 빠지는 것을 막기 위해서다.
+
+#### PR에서 prod plan을 돌리지 않는다 (KAN-380, 2026-12-26)
+
+infra를 바꾼 PR에서 CI는 `terraform fmt`와 `validate`만 본다(AWS 자격 증명 없음). PR마다 prod plan 요약을 남기는 안을 만들어 봤다가 뺐다. plan에는 prod를 읽는 OIDC 역할이 필요한데, provider가 `aws_ssm_parameter`를 읽을 때 SecureString을 늘 복호화하므로(WithDecryption 고정) refresh까지 하려면 그 역할이 JWT 키, 관리자 토큰, IdP 키를 읽을 수 있어야 한다. refresh를 끄고 시크릿 읽기를 막는 절충안도 있었지만, 두 사람이 apply 전에 로컬에서 plan을 보는 지금은 리뷰 편의보다 prod를 읽는 주체가 하나 느는 위험과 관리 부담이 크다고 봤다. 팀이 커지거나 infra PR을 남이 리뷰하게 되면 그 절충안(refresh 없음, ReadOnlyAccess 위에 KMS 복호화, 시크릿, state 밖 S3 객체, ECR 이미지, 로그 내용 Deny)을 다시 본다.
+
+#### arm64 변형은 무료 arm64 러너에서 띄워 본다 (KAN-380, 2026-12-26)
+
+prod backend는 Fargate ARM64(KAN-381)인데 build job은 x86 러너에서 QEMU로 arm64 변형을 만든다. x86 러너에서 QEMU로 띄워 보는 안은 에뮬레이션이라 기동이 수 분대일 것으로 보고(추정) 버리고, 공개 레포에 무료인 `ubuntu-24.04-arm` 러너에서 올린 이미지를 받아 compose 스모크를 돌린다. 추가 비용은 없다(이미지 전송은 AWS 무료 전송량 안).
 
 #### ai 먼저 올리고 역순으로 되돌린다 (KAN-128, KAN-165)
 
@@ -385,7 +395,7 @@ JIT을 C1까지만 쓰게 했다(`backend/Dockerfile`의 `TieredStopAtLevel=1`, 
 
 #### GA4는 환경마다 다른 스트림, AdSense는 prod에만 (KAN-33, KAN-197)
 
-GA4 ID를 같이 쓰면 staging 확인 트래픽이 prod 집계에 섞인다. AdSense는 집계가 아니라 승인 대상이 prod 하나라서 prod에만 두고, 사이트 승인과 광고 단위 생성 뒤에 두 값을 함께 넣는다.
+GA4 ID를 같이 쓰면 다른 환경의 확인 트래픽이 prod 집계에 섞인다(2026-12부터 환경이 prod 하나라 스트림도 하나다). AdSense는 집계가 아니라 승인 대상이 prod 하나라서 prod에만 두고, 사이트 승인과 광고 단위 생성 뒤에 두 값을 함께 넣는다.
 
 ### ai 호스트, SSM과 시크릿
 
@@ -401,6 +411,7 @@ A 레코드 UPSERT는 1대 전제라 2대가 떠도 마지막에 뜬 1대만 호
 그래서 ALB, 대상 그룹, 확대와 축소 정책, 피크 예약을 지우고 ASG를 최소, 최대, 희망 1로 고정한다. 대가는 저녁 피크에 AI가 늘어나지
 않아 결과 대기가 길어지는 것이다 (2026-11-17 밤 확대된 인스턴스가 일하기 전 결과 대기 P95가 135초, KAN-363). 앞단 CloudFront용 ALB는
 그대로다. 2026-12-12 착수 검토에서 측정한 t3.medium은 응답이 4배 이상 느리고 37%가 제한 시간을 넘겨 쓰지 않는다 (c7i.large 유지).
+**지금 (2026-12-26)**: KAN-383에서 전사 모델을 바꾸며 t3.small로 내린다 (아래 항목).
 
 ALB가 하던 일 셋을 각각 다른 것이 맡는다 (2026-12-16 착수 검토, AWS 문서 근거).
 
@@ -419,6 +430,30 @@ AWS 문서에 없어 2026-12-16 시험 영역에서 확인했다. 레코드는 T
 순서"). ASG 리소스 하나에 시작 템플릿 교체와 대상 그룹 떼기가 함께 있어, 부팅 자산을 바꾸는 단계는 시작 템플릿만 apply하고 instance
 refresh를 손으로 시작한다. 또 `-target`은 대상이 기대는 리소스의 변경까지 함께 적용하므로(2026-12-16 로컬 시험) backend 서비스를
 참조하는 모듈은 AI 경로 단계의 대상에서 뺀다.
+
+
+#### Whisper를 Zipformer로 바꾸고 AI 호스트를 t3.small로 (KAN-383, 2026-12-26 결정)
+
+AI 호스트(c7i.large)가 월 약 74달러로 전체 AWS 요금 약 146달러의 절반이었고, 최근 7일 CPU는 평균 1.6%, 최고 17%였다.
+추론 시간과 메모리의 대부분은 Whisper가 썼는데, 서비스 문장은 대본을 이미 알고 있어 전사는 다른 말을 읽었는지 가리는 데만 있으면 된다.
+그래서 전사를 작은 한국어 인식 모델 Zipformer로 바꾸고, 정렬과 채점은 대본으로 한다. t3.small은 월 약 19달러다(부가세 별도).
+
+| 비교 (녹음 당시 운영 점수 대비) | 건수 | 순위상관 | 10점 이상 차이 |
+| --- | --- | --- | --- |
+| Whisper large에서 small로 바꿨을 때 (KAN-364) | 104 | 0.857 | 15.4% |
+| Zipformer, 대본 정렬 (채택) | 1,025 | 0.917 | 16.3% |
+| Zipformer, 전사 정렬 | 902 | 0.877 | 24.9% |
+
+2026-12-12에 t3.medium을 뺀 이유(응답이 4배 이상 느리고 37%가 제한 시간 초과)는 Whisper를 돌릴 때의 값이다. 새 구성은 t3.small에서
+1건 p50 1.43초로 c7i.large의 Whisper(3.52초)보다 빠르다. "지속 추론이라 t 계열은 쓰지 않는다"는 전제도 요청이 하루 수십 건이라 맞지 않는다.
+
+검토하고 쓰지 않은 것은 셋이다.
+
+| 안 | 이유 |
+| --- | --- |
+| CTC 정렬 모델로 MFA까지 대체 | 라이선스가 명확한 모델(wav2vec2 large)은 RSS가 1,420MB라 2GiB에 빠듯하다. 참조 분포를 만든 정렬기(MFA)와 달라지는 것도 부담이다. |
+| c7i.large를 Spot으로 | 1대 고정이라 회수되면 분석이 멈춘다. |
+| Compute Savings Plan 1년 | 절감이 월 약 18달러로 작고 1년 약정이 묶인다. |
 
 #### dispatch-concurrency 1 -> 3, 확대 판정 2분 -> 1분 (KAN-272, 2026-10-06)
 
@@ -452,9 +487,9 @@ Minimum이면 새로 뜬 인스턴스의 워밍업(0)이 확대할 때마다 운
 
 **지금 (2026-12-16)**: KAN-381에서 ALB를 걷어 내 `ai-unhealthy`가 정본이다. Maximum은 그대로 둔다 - 1대 고정이어도 instance refresh 동안은 2대다.
 
-#### AMI 갱신은 월 1회, staging 먼저 (KAN-246)
+#### AMI 갱신은 월 1회 (KAN-246)
 
-인스턴스 안에서 `dnf update`를 돌리지 않으므로 OS 보안 업데이트는 AMI 교체로만 들어온다. Dependabot 월 1회 주기와 맞췄다. 교체는 새 인스턴스를 먼저 띄우는 순서(min_healthy 100, max_healthy 200)라 1대일 때도 무중단이다.
+인스턴스 안에서 `dnf update`를 돌리지 않으므로 OS 보안 업데이트는 AMI 교체로만 들어온다. Dependabot 월 1회 주기와 맞췄다. 교체는 새 인스턴스를 먼저 띄우는 순서(min_healthy 100, max_healthy 200)라 1대일 때도 무중단이다. 처음에는 staging에서 먼저 바꿨고, 2026-12에 staging을 없앤 뒤로는 prod에서 바로 instance refresh로 바꾼다. KAN-381부터는 시작 수명 주기 훅 `ai-ready`가 새 인스턴스의 준비를 확인한 뒤에 옛 인스턴스가 빠진다.
 
 #### 부팅 자산을 S3로, 해시로 교체 고리 유지 (KAN-38)
 
@@ -505,7 +540,7 @@ state 버킷의 이전 버전 30일 만료 규칙으로 사라진다.
 
 #### 번역 키는 환경별 AI Studio 프로젝트 (KAN-266, 2026-10-08), 계정당 하루 5건 (2026-10-15)
 
-staging 실증이 prod 무료 한도를 쓰지 않게 프로젝트를 나눴다. RPD 500이 프로젝트 전체 몫이라 한 계정이 다 쓰지 못하게 5건 한도를 Redis에 뒀다. prod 기록 버킷은 `prevent_destroy`로 지키고 staging은 비용 때문에 기록하지 않는다.
+staging 실증이 prod 무료 한도를 쓰지 않게 프로젝트를 나눴다. RPD 500이 프로젝트 전체 몫이라 한 계정이 다 쓰지 못하게 5건 한도를 Redis에 뒀다. prod 기록 버킷은 `prevent_destroy`로 지키고 staging은 비용 때문에 기록하지 않았다.
 
 **지금 (2026-12-14)**: 한도 카운터는 DB `translation_quota` 테이블의 `used`다 (KAN-382).
 
@@ -555,8 +590,8 @@ GET, HEAD, OPTIONS는 backend가 405로 싸게 끝내는데 집계에 들어가�
   multipart를 받느라 지치기 전에 홍수를 엣지에서 자른다.
 - 공유 Wi-Fi(학교, 시연장)는 외부 IP가 하나다. 동시 응시 20명 x 11건 = 220 < 300.
   시연 인원이 그보다 많으면 당일 tfvars 값을 올려 apply한다.
-- staging도 같은 값이다. staging에서 본 결과가 prod에 그대로 적용되어야 Count 관찰의
-  의미가 있다.
+- 정할 때(2026-10-02)는 staging도 같은 값이었다. staging에서 본 결과가 prod에 그대로 적용되어야 Count 관찰의
+  의미가 있었다.
 
 #### 인증 경로 임계는 backend 태스크 한도보다 낮게 (KAN-244, 2026-10-02)
 
@@ -668,12 +703,33 @@ ai 이미지가 7GB라 reload마다 SHA 2개와 pull 임시 공간이 루트 볼
 destroy는 RDS를 스냅샷 없이 지우고(staging `db_skip_final_snapshot = true`), 손으로 넣은 SSM 시크릿(카카오 Admin 키, 슬랙 웹훅, 애플 개인
 키 등)도 재구축 때 자리 표시 값으로 돌아간다. 음성 버킷은 bootstrap 소유 + `prevent_destroy`라 어느 쪽이든 안전하다. 그래서 ECS와 ASG를
 0으로, RDS를 정지, 경보 액션을 끄는 수동 정지를 택했고 예약 자동화는 두지 않기로 했다. 대가는 꺼진 동안의 Dev 병합이 verified를 받지 못해
-prod로 못 나가는 것이다. 원본 README 구조도 122줄의 "staging은 미사용 시 destroy"는 이 결정 이전 서술이다.
+prod로 못 나가는 것이다. 원본 README 구조도 122줄의 "staging은 미사용 시 destroy"는 이 결정 이전 서술이다. 2026-12-12에 staging을
+없애(KAN-372, 아래 결정) 이 운영은 끝났다.
 
-#### staging을 먼저 짓고 prod를 짓는다 (KAN-140)
+#### staging을 먼저 짓고 prod를 지었다 (KAN-140, 2026-12에 끝남)
 
-staging에서 모듈 결함을 다 털어내야 prod apply가 한 번에 선다. 두 환경은 같은 모듈이고 차이는 tfvars뿐이라 prod plan은 staging과의
-diff가 tfvars 차이뿐인지 눈으로 확인한다.
+staging에서 모듈 결함을 다 털어내야 prod apply가 한 번에 선다고 봤다. 두 환경은 같은 모듈이고 차이는 tfvars뿐이라 prod plan은 staging과의
+diff가 tfvars 차이뿐인지 눈으로 확인했다. 2026-12-12에 staging을 없앤 뒤로는 prod plan을 직접 읽고, 위험한 변경은 이용자가 적은 시간에
+단계별 확인과 되돌리기 기준을 두고 apply한다(KAN-381의 `docs/ops/ai-host.md` 런북이 그 예다).
+
+#### staging을 다시 짓지 않는다 (KAN-372, 2026-12-12)
+
+옛 AWS 계정(325771561913)은 부트캠프가 빌려준 계정이라 2026-12-13 23:59 뒤 운영사가 초기화하고 지웠다. 그래서 2026-12-12에
+새 계정(668774618333)으로 prod를 옮겼고(KAN-373, KAN-375, KAN-377), 새 계정에는 staging을 만들지 않았다. 옛 staging은 계정과 함께
+사라졌다. 새 계정 prod만으로 월 약 29만 원(KAN-381 뒤, 2026-12-10 단가)이라 같은 구성을 하나 더 두는 비용을 받아들이기 어렵다.
+
+staging이 하던 일은 이렇게 나눴다.
+
+| staging이 하던 일 | 지금 |
+| --- | --- |
+| 병합된 이미지가 배포 구성으로 떠서 도는지 | GitHub 러너의 compose 풀스택 스모크와 실모델 ai 기동이 보고 `verified-<sha>`를 붙인다 (KAN-376) |
+| 인프라 변경 예행 | prod plan을 읽고, 이용자가 적은 시간에 단계별 확인과 되돌리기 기준을 두고 apply한다 |
+| WAF 규칙 관찰 | 새 규칙만 규칙별 변수(예: `waf_ip_reputation_enforce`)로 prod에서 Count로 먼저 보고 Block으로 바꾼다 |
+| AMI 교체 예행 | prod instance refresh가 새 인스턴스를 먼저 띄우고 `ai-ready` 훅으로 준비를 확인한다 |
+
+대가는 실제 IAM, SSM 값, CloudFront와 WAF 동작, AI 호스트 부팅 스크립트가 prod에서 처음 검증된다는 것이다. 방어선은 prod 승인, 자동 롤백,
+prod 스모크다. 다시 필요해지면 git 이력의 `infra/envs/staging`(마지막으로 있던 커밋 `e8a36da`)을 되살린다. 절차는
+`docs/ops/teardown.md`에 있다. 코드와 문서에 남아 있던 staging 갈래는 KAN-379에서 걷어 냈다.
 
 #### IMAGE_TAG는 Terraform 밖에 두고 destroy 뒤에도 남긴다 (KAN-165)
 

@@ -1,6 +1,6 @@
 variable "env" {
   type        = string
-  description = "환경 이름 (staging | prod)"
+  description = "환경 이름 (prod)"
 }
 
 variable "region" {
@@ -10,7 +10,7 @@ variable "region" {
 
 variable "domain" {
   type        = string
-  description = "이 환경의 도메인 (prod = accentury.app, staging = staging.accentury.app)"
+  description = "이 환경의 도메인 (prod = accentury.app)"
 }
 
 variable "hosted_zone_name" {
@@ -45,23 +45,23 @@ variable "private_subnet_cidrs" {
 
 variable "ai_instance_type" {
   type        = string
-  description = "AI 추론 호스트 인스턴스 타입 (KAN-36). c7i.large다 (KAN-370) - 파인튜닝 Whisper small 이미지의 RSS 최대 2.62GiB(KAN-364)가 4GiB에 들어간다. 지속 추론이라 t 계열은 쓰지 않는다. prod의 AMI 사전 적재 빌드 인스턴스(modules/ai-ami)도 이 값을 쓴다."
+  description = "AI 추론 호스트 인스턴스 타입 (KAN-36). t3.small이다 (KAN-383) - Zipformer 이미지의 RSS 최대 1,152MiB가 2GiB에 들어간다. 추론이 하루 수십 건이라(최근 7일 CPU 평균 1.6%) 버스트 크레딧 안에서 돈다. prod의 AMI 사전 적재 빌드 인스턴스(modules/ai-ami)도 이 값을 쓴다."
 }
 
 variable "training_bucket_enabled" {
   type        = bool
-  description = "이 환경에서 음성 저장을 켤지 (KAN-201, KAN-269). true면 SSM ACCENTURY_TRAINING_BUCKET(음성 전용 버킷 accentury-voice-<계정 ID>)과 ACCENTURY_TRAINING_KEYPREFIX(환경 이름)가 생기고 태스크 역할이 그 버킷의 자기 환경 접두사 아래로 PutObject를 얻는다. 버킷 자체는 bootstrap 스택이 만들며 이 스위치와 무관하게 남는다. 저장 대상은 음성 저장에 동의한 세션뿐이다. 두 환경 모두 true다 (2026-10-04 결정). 값을 바꾸면 태스크 정의 secrets가 바뀌어 backend 태스크가 새로 뜬다."
+  description = "이 환경에서 음성 저장을 켤지 (KAN-201, KAN-269). true면 SSM ACCENTURY_TRAINING_BUCKET(음성 전용 버킷 accentury-voice-<계정 ID>)과 ACCENTURY_TRAINING_KEYPREFIX(환경 이름)가 생기고 태스크 역할이 그 버킷의 자기 환경 접두사 아래로 PutObject를 얻는다. 버킷 자체는 bootstrap 스택이 만들며 이 스위치와 무관하게 남는다. 저장 대상은 음성 저장에 동의한 세션뿐이다. prod는 true다 (2026-10-04 결정). 값을 바꾸면 태스크 정의 secrets가 바뀌어 backend 태스크가 새로 뜬다."
   default     = false
 }
 
 variable "ai_ami_id" {
   type        = string
-  description = "AI 호스트의 AMI ID (KAN-246, KAN-285). ai-ami 파이프라인이 구운 사전 적재 AMI(accentury-ai-host-<빌드 날짜>, AL2023 x86_64 + docker + compose + 활성 ai 이미지)다. 월 1회 파이프라인을 돌려 staging, prod 순으로 새 값으로 바꾼다 (docs/ops/ai-host.md \"AMI 갱신과 무중단 교체 (KAN-246)\"). 맨 AL2023 AMI를 넣어도 user_data가 같은 호스트를 만들지만 첫 부팅이 약 2분 30초 길다."
+  description = "AI 호스트의 AMI ID (KAN-246, KAN-285). ai-ami 파이프라인이 구운 사전 적재 AMI(accentury-ai-host-<빌드 날짜>, AL2023 x86_64 + docker + compose + 활성 ai 이미지)다. 월 1회 파이프라인을 돌려 새 값으로 바꾼다 (docs/ops/ai-host.md \"AMI 갱신과 무중단 교체 (KAN-246)\"). 맨 AL2023 AMI를 넣어도 user_data가 같은 호스트를 만들지만 첫 부팅이 약 2분 30초 길다."
 }
 
 variable "ai_ami_pipeline_enabled" {
   type        = bool
-  description = "AI 호스트 AMI 사전 적재 파이프라인(EC2 Image Builder, modules/ai-ami)을 이 환경이 가질지 (KAN-285). 구운 AMI는 두 환경이 함께 쓰므로 켤 때는 prod에서만 켠다. 지금은 쓰지 않아 꺼 두었다(terraform.tfvars, 2026-12 KAN-372 비용 점검). 빌드는 수동이고 이 환경의 SSM IMAGE_TAG를 담는다."
+  description = "AI 호스트 AMI 사전 적재 파이프라인(EC2 Image Builder, modules/ai-ami)을 이 환경이 가질지 (KAN-285). 구운 AMI는 계정 자원이므로 켤 때는 한 환경(prod)에서만 켠다. 지금은 쓰지 않아 꺼 두었다(terraform.tfvars, 2026-12 KAN-372 비용 점검). 빌드는 수동이고 이 환경의 SSM IMAGE_TAG를 담는다."
   default     = false
 }
 
@@ -80,8 +80,8 @@ variable "ssm_prefix" {
   type        = string
   description = "SSM Parameter Store 경로 접두사 (KAN-129). /accentury/{env}와 정확히 같아야 한다."
 
-  # 접두사가 환경 이름과 어긋나면(prod tfvars에 /accentury/staging 오타) prod EC2 역할이 staging
-  # 경로를 읽는다. "staging 설정으로 prod에 닿지 않는다"는 AC가 여기서 깨지므로 plan에서 세운다.
+  # 접두사가 환경 이름과 어긋나면(tfvars에 다른 환경 경로를 적는 오타) EC2 역할이 다른 환경의 경로를
+  # 읽는다. 환경 사이 설정 격리가 여기서 깨지므로 plan에서 세운다.
   validation {
     condition     = var.ssm_prefix == "/accentury/${var.env}"
     error_message = "ssm_prefix는 /accentury/${var.env}이어야 합니다 (env와 결합, KAN-129)."
@@ -131,12 +131,12 @@ variable "db_deletion_protection" {
 
 variable "db_skip_final_snapshot" {
   type        = bool
-  description = "RDS 삭제 시 최종 스냅샷 생략 (staging true)"
+  description = "RDS 삭제 시 최종 스냅샷 생략 (prod는 false)"
 }
 
 variable "github_owner" {
   type        = string
-  description = "배포 워크플로가 도는 GitHub 저장소들의 소유자(조직). OIDC 신뢰 정책의 sub 조건에 들어간다 (KAN-127). 두 환경이 같은 값이라 tfvars가 아니라 기본값이다."
+  description = "배포 워크플로가 도는 GitHub 저장소들의 소유자(조직). OIDC 신뢰 정책의 sub 조건에 들어간다 (KAN-127). 환경 공통 값이라 tfvars가 아니라 기본값이다."
   default     = "AISWM-2PL1"
 }
 
@@ -161,7 +161,7 @@ variable "github_app_repository" {
 
 variable "alert_email" {
   type        = string
-  description = "CloudWatch 경보 수신 주소 (KAN-134, 2026-08-28 확정). 두 환경이 같은 값이라 tfvars가 아니라 기본값이다. 환경별로 나누려면 tfvars에 한 줄 넣으면 된다."
+  description = "CloudWatch 경보 수신 주소 (KAN-134, 2026-08-28 확정). 환경 공통 값이라 tfvars가 아니라 기본값이다. 환경별로 나누려면 tfvars에 한 줄 넣으면 된다."
   default     = "team2pl1@gmail.com"
 }
 
@@ -206,7 +206,7 @@ variable "auth_apple_key_id" {
 
 variable "translation_records_enabled" {
   type        = bool
-  description = "이 환경에 번역 기록 버킷(accentury-translator-prompt-<계정 ID>)을 만들고 backend가 번역 요청마다 기록을 남길지 (KAN-266). true면 버킷, 버킷 정책, SSM ACCENTURY_TRANSLATION_RECORDBUCKET, 태스크 역할의 translations/ PutObject가 생긴다. prod만 true다 (2026-10-08 결정 - staging은 비용 때문에 저장하지 않는다). 버킷은 prevent_destroy라 true에서 false로 바꾸는 apply는 plan이 실패한다 - 끄려면 사람이 판단해 state에서 먼저 뺀다."
+  description = "이 환경에 번역 기록 버킷(accentury-translator-prompt-<계정 ID>)을 만들고 backend가 번역 요청마다 기록을 남길지 (KAN-266). true면 버킷, 버킷 정책, SSM ACCENTURY_TRANSLATION_RECORDBUCKET, 태스크 역할의 translations/ PutObject가 생긴다. prod는 true다 (2026-10-08 결정). 버킷은 prevent_destroy라 true에서 false로 바꾸는 apply는 plan이 실패한다 - 끄려면 사람이 판단해 state에서 먼저 뺀다."
   default     = false
 }
 
@@ -224,7 +224,7 @@ variable "translation_model" {
 
 # ---- 슬랙 알림 (KAN-273) ----
 
-# 워크스페이스와 채널 ID는 시크릿이 아니고 두 환경이 같은 값이라 alert_email처럼 기본값으로 둔다.
+# 워크스페이스와 채널 ID는 시크릿이 아니고 환경 공통 값이라 alert_email처럼 기본값으로 둔다.
 variable "slack_team_id" {
   type        = string
   description = "AWS Chatbot 콘솔에서 승인한 슬랙 워크스페이스 ID (2026-10-13 승인)."
@@ -233,7 +233,7 @@ variable "slack_team_id" {
 
 variable "slack_infra_alerts_channel_id" {
   type        = string
-  description = "#infra-alerts 채널 ID. AI 스케일 이벤트와 ai-disk-high 경보가 두 환경에서 온다."
+  description = "#infra-alerts 채널 ID. AI 스케일 이벤트와 ai-disk-high 경보가 온다."
   default     = "C0C9KN2NA2C"
 }
 
@@ -257,7 +257,7 @@ variable "slack_channel_configs_enabled" {
 
 variable "slack_infra_alerts_peer_envs" {
   type        = list(string)
-  description = "#infra-alerts 채널 설정에 토픽을 함께 붙일 다른 환경. staging이 있으면 slack_channel_configs_enabled인 환경(prod)에서 [\"staging\"]이다. 새 계정(2026-12, KAN-373)에는 staging이 없어 []다."
+  description = "#infra-alerts 채널 설정에 토픽을 함께 붙일 다른 환경 이름 목록. slack_channel_configs_enabled인 환경(prod)에서만 쓴다. 새 계정(2026-12, KAN-373)에는 다른 환경이 없어 []다."
   default     = []
 }
 

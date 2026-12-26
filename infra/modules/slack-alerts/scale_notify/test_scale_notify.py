@@ -40,8 +40,8 @@ class BuildMessageTest(unittest.TestCase):
         self.assertEqual(m["content"]["textType"], "client-markdown")
 
     def test_terminate_title_has_capacity(self):
-        m = build_message(event("EC2 Instance Terminate Successful", TERMINATE_CAUSE), "staging", 1)
-        self.assertEqual(m["content"]["title"], "[staging] AI 호스트 1대 줄었습니다 (현재: 1대)")
+        m = build_message(event("EC2 Instance Terminate Successful", TERMINATE_CAUSE), "prod", 1)
+        self.assertEqual(m["content"]["title"], "[prod] AI 호스트 1대 줄었습니다 (현재: 1대)")
 
     def test_launch_failure_has_no_capacity_even_when_known(self):
         m = build_message(event("EC2 Instance Launch Unsuccessful"), "prod", 3)

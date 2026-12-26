@@ -1,7 +1,7 @@
 """트랙 1 채점 — 백엔드 전달본 진입점 (KAN-159 · 2026-08-30).
 
 WAV 하나 + 문장 ID → 점수 JSON 하나. 서비스 경로 §9 를 함수 하나로 묶는다:
-  WAV → (Whisper) → §4 게이트 → MFA → 추출 → 참조 거리 → §7 점수 + §8 피드백 → **팀 AI 서버 계약 형식**
+  WAV → (Zipformer 전사) → §4 게이트 → MFA(대본) → 추출 → 참조 거리 → §7 점수 + §8 피드백 → **팀 AI 서버 계약 형식**
 
 계약은 팀 리포 `ai/app/engine.py` (KAN-135) 의 `AnalysisOutcome` 이다 — 성공: `status OK` · `intonationScore` 정수 0~100 ·
 `confidence` · `quality.code` · `segments`; 실패: `status FAILED` · `quality.code` ∈ {AUDIO_TOO_QUIET, AUDIO_TOO_LONG,
@@ -9,7 +9,7 @@ AUDIO_FORMAT_UNSUPPORTED, ANALYSIS_MISREAD} · `retryable` bool. `modelVersion` 
 **축·계산은 `score.py` 그대로이고 여기서는 이름만 바꿔 담는다.**
 
 사용
-  .venv/bin/python src/scoring/serve.py --wav X.wav --script-key "1|5"            # Whisper 포함
+  .venv/bin/python src/scoring/serve.py --wav X.wav --script-key "1|5"            # 전사 포함
   .venv/bin/python src/scoring/serve.py --wav X.wav --script-key "1|5" --no-stt --transcript "…"
   .venv/bin/python src/scoring/serve.py --wav X.wav --script-key "1|5" --bench 5   # 단계별 시간 (KAN-57 입력)
 
@@ -49,6 +49,16 @@ from scoring.align import align_transcript  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 DATA = Path(os.environ.get("ACCENTURY_DATA", Path.home() / "AccenturyData"))
 SR = 16000
+#: 내용 게이트 기준 (KAN-383). align.py의 기본값(0.60, 0.20)은 Whisper 전사에 맞춘 값이라, 표준어로 학습한 Zipformer
+#: 전사에서는 정상 녹음 1,097건의 17.5%를 떨어뜨린다. 아래 셋을 함께 쓰면 8.1%다. 정렬을 대본으로 하므로 빼먹은 어절이
+#: 결측으로 드러나지 않아, 통째로 빠진 어절이 MAX_MISSING_RUN개를 넘게 이어지면 여기서 떨어뜨린다. 같은 녹음의 전사에서
+#: 두 어절을 뺐을 때 59~89%, 세 어절을 뺐을 때 82~94%가 걸린다 (이 규칙이 없으면 약 22%, 45%).
+GATE_RATIO = 0.50
+GATE_MAX_BLANK = 0.35
+MAX_MISSING_RUN = 1
+#: 메모리에 두는 참조 수 (KAN-383). 문장당 약 2.7MB라 157문장을 다 두면 2GiB 호스트에서 약 0.4GB를 쓴다. 다시 읽는 데는
+#: t3.small에서 문장당 약 0.05초다
+MAX_REFS = 16
 MAX_SECONDS = 10.0                       # KAN-22 입력 상한
 MFA_BIN = os.environ.get("ACCENTURY_MFA_BIN", "/opt/homebrew/Caskroom/miniforge/base/envs/mfa311/bin")
 MFA_DICT = Path(os.environ.get("ACCENTURY_MFA_DICT", DATA / "work/align/bench/dict_aug_track1.txt"))
@@ -109,7 +119,7 @@ class _ResidentMFA:
       멈추는지는 확인하지 못했다 (KAN-296 사전 측정). 다시 띄우는 비용은 오디오 예열(`mfa_one._prewarm_audio`)과 발음 사전 FST
       (`mfa_one._prebuild_lexicon`)를 더한 뒤 staging 에서 요청 하나가 약 5.9 초 길어질 만큼이었다 (2026-10-28, 같은 음성 비교).
       그래서 마지막 건을 답한 직전 프로세스를 바로 닫고 새 프로세스는 뒤에서 띄운다(`_prepare_next`). 다음 요청은 정렬
-      직전에 남은 기동 시간만 기다리는데, 그 앞의 Whisper 전사(약 6 초)가 대개 그보다 길다. 두 프로세스가 함께 떠 있는
+      직전에 남은 기동 시간만 기다린다. 두 프로세스가 함께 떠 있는
       순간은 없다.
     - 워커와 같은 프로세스 그룹에 남긴다. 어댑터가 취소 때 그룹째 죽이면 함께 거둬진다.
     """
@@ -194,7 +204,7 @@ class _ResidentMFA:
         """(TextGrid 또는 None, 실패 사유, 상주 프로세스가 답했는가).
 
         답했는데 실패했으면 한 번짜리 `align_one` 도 같은 입력에서 같은 이유로 실패하므로 호출한 쪽은
-        그것을 건너뛰고 `align` 으로 간다 (현행 `align_one` 실패와 같은 길). 답하지 못했으면 한 번짜리로 간다.
+        그것을 건너뛰고 실패로 끝낸다. 답하지 못했으면 한 번짜리로 간다.
         """
         if time.monotonic() < self._off_until:
             return None, "상주 MFA 기동 실패 뒤 쉬는 중이다", False
@@ -293,6 +303,15 @@ atexit.register(_RESIDENT.shutdown)
 MFA_MODES = ("resident", "align_one", "align")
 
 
+def _missing_run(A) -> int:
+    """전사에 짝이 하나도 없는 대본 어절이 가장 길게 이어진 수."""
+    longest = run = 0
+    for a, e in A.bounds:
+        run = run + 1 if all(A.pair[t] is None for t in range(a, e)) else 0
+        longest = max(longest, run)
+    return longest
+
+
 def _mfa_mode() -> str:
     mode = os.environ.get("ACCENTURY_MFA_MODE", "resident")     # 기본 resident (KAN-296). 되돌리기: ACCENTURY_MFA_MODE=align_one
     if mode not in MFA_MODES:        # 오타나 대소문자가 새 경로를 켜지 않게 (코덱스 2026-09-08 #3)
@@ -304,11 +323,13 @@ def mfa_align_single(wav: Path, transcript: str, workdir: Path) -> Path | None:
     """발화 하나를 MFA 로 정렬한다. TextGrid 경로 또는 None.
 
     **KAN-296 이후 기본은 `resident`** 다. `align_one` 과 같은 함수를 상주 프로세스(`_ResidentMFA`)에서 부른다.
-    상주 프로세스가 답하지 못하면 그 요청은 한 번짜리 `align_one` 으로, 정렬이 실패하면 `align` 으로 간다.
+    상주 프로세스가 답하지 못하면 그 요청은 한 번짜리 `align_one` 으로 간다. 정렬이 실패하면 거기서 끝이다 (KAN-383).
+    예전에는 `align` 으로 한 번 더 갔는데, 끝 어절을 빼고 읽은 음성이 여기 걸려 약 17초를 쓰고 상주 프로세스와 함께
+    떠서 2GiB 호스트의 메모리를 넘겼다.
     되돌리기는 `ACCENTURY_MFA_MODE=align_one`(KAN-296 이전 동작). 아래는 KAN-57 때의 설명이다.
 
     **기본은 `align_one`** (KAN-57 채택, 2026-09-08 — 회귀 811 건에서 지역별 분포가 `align` 과 같았다,
-    `docs/KAN57_RESULTS_2026-09-07.md` §4). `align_one` 이 실패하면 `align` 으로 한 번 더 간다(그 요청만 17 s).
+    `docs/KAN57_RESULTS_2026-09-07.md` §4).
     되돌리기는 `ACCENTURY_MFA_MODE=align`. 그 외 값은 기동 실패.
 
     ## 두 경로 대조 실측 (개발 맥 · x86 실측 아님)
@@ -349,18 +370,19 @@ def mfa_align_single(wav: Path, transcript: str, workdir: Path) -> Path | None:
         if tg:
             return tg
         errs.append(f"align_one: {err}")
-    tg, err = _align_corpus(lab, aligned / "corpus")
-    if tg:
-        return tg
-    errs.append(f"align: {err}")
+    if mode == "align":
+        tg, err = _align_corpus(lab, aligned / "corpus")
+        if tg:
+            return tg
+        errs.append(f"align: {err}")
     mfa_align_single.last_error = " | ".join(errs)[-400:]   # 실패 사유를 detail 에 싣는다
     return None
 
 
 class Track1Scorer:
-    """참조와 (선택) Whisper 를 한 번 올려 두고 발화마다 `score()` 를 부른다."""
+    """참조와 (선택) 전사 모델을 한 번 올려 두고 발화마다 `score()` 를 부른다."""
 
-    def __init__(self, ref_dir: Path = DEFAULT_REF_DIR, sentences: Path = DEFAULT_SENTENCES, stt: bool = True, whisper_device: str = "auto") -> None:
+    def __init__(self, ref_dir: Path = DEFAULT_REF_DIR, sentences: Path = DEFAULT_SENTENCES, stt: bool = True) -> None:
         from scoring.score import Reference
         self.ref_dir = Path(ref_dir)
         man = json.load(open(sentences, encoding="utf-8"))
@@ -374,9 +396,8 @@ class Track1Scorer:
         self.stt = None
         if stt:
             from stt import track2_asr
-            dev = track2_asr.pick_device(whisper_device)
-            self.stt, self.stt_repo, self.stt_dtype, _ = track2_asr.build(dev)
-            self.model_version += f"+{Path(self.stt_repo).name}+{self.stt_dtype}"   # dtype 도 버전에 — 코덱스 2026-09-08 #4
+            self.stt, self.stt_repo, self.stt_dtype = track2_asr.build()
+            self.model_version += f"+{self.stt_repo}+{self.stt_dtype}"   # dtype 도 버전에 — 코덱스 2026-09-08 #4
         if _mfa_mode() == "resident":
             # 기동 때 띄워 import 비용을 워밍업에 넣는다 (KAN-296). 실패해도 첫 요청에서 다시 띄우므로 기동은 막지 않는다
             try:
@@ -397,6 +418,10 @@ class Track1Scorer:
                     raise RuntimeError(f"참조 {key} 가 문장 목록과 다르다 — 참조 (stamp, combine)={got} vs 목록 {want}. "
                                        f"참조 폴더({self.ref_dir})와 --sentences 를 같은 인계본으로 맞춰라")
             self._refs[key] = r
+            if len(self._refs) > MAX_REFS:
+                del self._refs[next(iter(self._refs))]     # 가장 오래 안 쓴 것
+        else:
+            self._refs[key] = self._refs.pop(key)         # 최근에 쓴 것을 뒤로
         return self._refs[key]
 
     # ── 한 발화 ──────────────────────────────────────────────────────────────
@@ -432,24 +457,25 @@ class Track1Scorer:
         stage["transcribe"] = time.time() - t
         # 게이트 (S0 · §4-2 · §4-3)
         t = time.time()
-        A = align_transcript(script, transcript)
+        A = align_transcript(script, transcript, gate=GATE_RATIO, max_blank=GATE_MAX_BLANK)
         stage["gate"] = time.time() - t
         gate = {"transcript": transcript, "gateRatio": round(A.gate_ratio, 3), "blankWordRatio": round(A.blank_word_ratio, 3)}
         if not A.passed:
             return self._fail("gate", False, stage, t_all, detail="대본과 다른 내용", **gate)
-        if not A.usable:
+        if not A.usable or _missing_run(A) > MAX_MISSING_RUN:
             return self._fail("blank", False, stage, t_all, detail="빠진 어절이 많다", **gate)
-        # MFA
+        # MFA. 전사는 게이트까지만 쓰고 정렬과 특징 추출은 대본으로 한다 (KAN-383). 저장 동의 녹음 실측에서 대본 정렬이
+        # 전사 정렬보다 당시 운영 점수에 가까웠다 (순위상관 0.917 대 0.877, 10점 이상 차이 16.3% 대 24.9%)
         t = time.time()
         with tempfile.TemporaryDirectory(prefix="track1-") as td:
-            tg = mfa_align_single(Path(wav) if sr == SR and not isinstance(wav, np.ndarray) else self._tmp_wav(x, td), transcript, Path(td))
+            tg = mfa_align_single(Path(wav) if sr == SR and not isinstance(wav, np.ndarray) else self._tmp_wav(x, td), script, Path(td))
             stage["align"] = time.time() - t
             if tg is None:
                 return self._fail("mfa", False, stage, t_all, detail="정렬 실패: " + getattr(mfa_align_single, "last_error", ""), **gate)
             words_phones = read_textgrid(tg)
         # 추출 · 채점
         t = time.time()
-        u = extract_utterance(x, SR, words_phones, transcript, script, utt_id=Path(str(wav)).stem)
+        u = extract_utterance(x, SR, words_phones, script, script, utt_id=Path(str(wav)).stem)
         stage["f0"] = time.time() - t
         if u.get("unscorable"):
             code = "f0" if str(u["unscorable"]).startswith("S2") else "mfa"

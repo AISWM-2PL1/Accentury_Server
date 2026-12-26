@@ -33,7 +33,7 @@ class DeployProfileStartupTest {
         // ACCENTURY_ADMIN_TOKEN 같은 값이 있어도 "누락 13건"이 흔들리지 않는다 (PR 리뷰).
         Throwable thrown = assertThrows(Throwable.class, () -> app.run(
                 // DB 주소와 자격 증명은 있다 - 나머지 열셋이 없다 (web-test-url과 asset-base-url은 deploy yml이
-                // 비운다 - main의 prod 도메인 기본값이 staging에 새지 않게).
+                // 비운다 - main의 prod 도메인 기본값이 다른 환경에 새지 않게).
                 "--spring.datasource.url=jdbc:postgresql://deploy-guard.invalid:5432/accentury",
                 "--spring.datasource.username=accentury",
                 "--spring.datasource.password=unused",

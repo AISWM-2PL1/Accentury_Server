@@ -1,6 +1,6 @@
 variable "ssm_prefix" {
   type        = string
-  description = "이 환경의 SSM Parameter Store 경로 접두사 (/accentury/staging 등). compute 모듈의 EC2 역할이 이 경로만 읽는다."
+  description = "이 환경의 SSM Parameter Store 경로 접두사 (/accentury/prod). compute 모듈의 EC2 역할이 이 경로만 읽는다."
 
   validation {
     condition     = startswith(var.ssm_prefix, "/accentury/") && !endswith(var.ssm_prefix, "/")
@@ -10,7 +10,7 @@ variable "ssm_prefix" {
 
 variable "domain" {
   type        = string
-  description = "이 환경의 도메인 (prod = accentury.app, staging = staging.accentury.app). web-test-url과 asset-base-url에 쓴다."
+  description = "이 환경의 도메인 (prod = accentury.app). web-test-url과 asset-base-url에 쓴다."
 }
 
 variable "vpc_cidr" {
@@ -76,7 +76,7 @@ variable "training_bucket_name" {
 
 variable "training_key_prefix" {
   type        = string
-  description = "음성 버킷 안에서 이 환경이 쓰는 키 접두사 (KAN-269). 끝에 슬래시가 없는 환경 이름(staging, prod)이고 ACCENTURY_TRAINING_KEYPREFIX의 값이 된다 (accentury.training.key-prefix). training_bucket_name이 있으면 반드시 함께 넘긴다 - fargate 모듈의 training_key_prefix와 같은 값이어야 한다."
+  description = "음성 버킷 안에서 이 환경이 쓰는 키 접두사 (KAN-269). 끝에 슬래시가 없는 환경 이름(prod)이고 ACCENTURY_TRAINING_KEYPREFIX의 값이 된다 (accentury.training.key-prefix). training_bucket_name이 있으면 반드시 함께 넘긴다 - fargate 모듈의 training_key_prefix와 같은 값이어야 한다."
   default     = null
 }
 

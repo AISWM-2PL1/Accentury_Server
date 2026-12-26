@@ -153,7 +153,7 @@ class CloudWatchMetricsConfigTest {
         // 네임스페이스는 compute 모듈 IAM 조건과 경보(infra/modules/monitoring)가 보는 이름과 같아야 한다.
         assertEquals("accentury/backend", config.namespace());
         assertEquals(Duration.ofMinutes(1), config.step());
-        assertEquals("staging", environment.resolvePlaceholders("${ACCENTURY_ENV:staging}"),
+        assertEquals("prod", environment.resolvePlaceholders("${ACCENTURY_ENV:prod}"),
                 "env 태그는 기동 스크립트가 넣는 ACCENTURY_ENV 자리표시자다");
     }
 

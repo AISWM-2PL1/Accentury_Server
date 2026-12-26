@@ -31,9 +31,9 @@ class FeedbackSlackNotifierTest {
     @Test
     void 머리_줄에_별점과_스냅샷과_연락처_유무가_들어간다() {
         String message = FeedbackSlackNotifier.message(
-                feedback((short) 5, "좋았어요", EMAIL, "android"), "staging.accentury.app");
+                feedback((short) 5, "좋았어요", EMAIL, "android"), "env.example.test");
 
-        assertEquals("[staging.accentury.app] 새 이용 후기 ★5 · 등급 NATIVE · gn-2026.09.3/sv-0.3"
+        assertEquals("[env.example.test] 새 이용 후기 ★5 · 등급 NATIVE · gn-2026.09.3/sv-0.3"
                         + " · android · REAL · 세션 sess_abc · 연락처 있음\n> 좋았어요",
                 message);
     }
@@ -114,12 +114,12 @@ class FeedbackSlackNotifierTest {
 
     @Test
     void 라벨은_결과_URL의_호스트이고_없으면_local이다() {
-        // staging과 prod가 같은 deploy 프로파일을 쓰므로 프로파일로는 구분이 안 된다 - 이미
+        // 배포된 환경은 모두 같은 deploy 프로파일을 쓰므로 프로파일로는 구분이 안 된다 - 이미
         // 환경마다 다른 값이 주입되는 결과 URL의 호스트를 쓴다.
         assertEquals("accentury.app",
                 FeedbackSlackNotifier.label("https://accentury.app/t?c=kko_share"));
-        assertEquals("staging.accentury.app",
-                FeedbackSlackNotifier.label("https://staging.accentury.app/t?c=kko_share"));
+        assertEquals("env.example.test",
+                FeedbackSlackNotifier.label("https://env.example.test/t?c=kko_share"));
         assertEquals(FeedbackSlackNotifier.LOCAL_LABEL, FeedbackSlackNotifier.label(null));
         assertEquals(FeedbackSlackNotifier.LOCAL_LABEL, FeedbackSlackNotifier.label("  "));
         // 호스트가 없는 값(설정 실수)에도 기동이 멈추지 않는다 - 알림은 부수 기능이다.

@@ -1,6 +1,6 @@
 variable "env" {
   type        = string
-  description = "환경 이름 (staging | prod)"
+  description = "환경 이름 (prod)"
 }
 
 variable "subnet_ids" {
@@ -30,12 +30,12 @@ variable "ami_id" {
 
 variable "instance_type" {
   type        = string
-  description = "인스턴스 타입. x86_64 전제 - 이미지도 linux/amd64로 빌드해야 한다. 두 환경 tfvars c7i.large (KAN-370). 바꾸면 docker-compose.ai.yml의 mem_limit과 monitoring 모듈 ai_memory_threshold를 함께 본다."
+  description = "인스턴스 타입. x86_64 전제 - 이미지도 linux/amd64로 빌드해야 한다. prod tfvars t3.small (KAN-383). 바꾸면 docker-compose.ai.yml의 mem_limit과 monitoring 모듈 ai_memory_threshold를 함께 본다."
 }
 
 variable "ssm_prefix" {
   type        = string
-  description = "이 환경의 SSM Parameter Store 경로 접두사 (/accentury/staging 등, KAN-129). 이 호스트는 그 아래 /ai 하위 경로와 IMAGE_TAG만 읽는다 (KAN-36)."
+  description = "이 환경의 SSM Parameter Store 경로 접두사 (/accentury/prod, KAN-129). 이 호스트는 그 아래 /ai 하위 경로와 IMAGE_TAG만 읽는다 (KAN-36)."
 
   validation {
     condition     = startswith(var.ssm_prefix, "/accentury/")
@@ -62,7 +62,7 @@ variable "config_parameter_names" {
 
 variable "log_retention_days" {
   type        = number
-  description = "ai 컨테이너 로그의 CloudWatch Logs 보존 일수 (KAN-203). backend 로그 그룹(fargate 모듈의 같은 이름 변수)과 기본값이 같고 두 환경 모두 tfvars로 덮지 않는다 - 사후 추적 창이 계층마다 다르면 한쪽 로그만 남은 시점이 생겨 correlationId로 이을 수 없다."
+  description = "ai 컨테이너 로그의 CloudWatch Logs 보존 일수 (KAN-203). backend 로그 그룹(fargate 모듈의 같은 이름 변수)과 기본값이 같고 prod tfvars로 덮지 않는다 - 사후 추적 창이 계층마다 다르면 한쪽 로그만 남은 시점이 생겨 correlationId로 이을 수 없다."
   default     = 14
 }
 

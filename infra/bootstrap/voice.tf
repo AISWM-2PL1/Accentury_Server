@@ -1,17 +1,18 @@
-# 음성 전용 S3 버킷 (KAN-269). 두 환경이 함께 쓰는 계정 단위 리소스라 bootstrap에 둔다.
+# 음성 전용 S3 버킷 (KAN-269). 계정 단위 리소스라 bootstrap에 둔다.
 #
 # 이 전에는 환경 스택(envs/staging)이 accentury-staging-training 버킷을 force_destroy로 들고 있어서, 환경을 부수거나
 # 스위치를 끄는 apply 한 번에 모인 음성이 통째로 사라질 수 있었다. 음성은 다시 만들 수 없는 데이터라 환경의 수명과
 # 떼어 낸다 - 환경 teardown이 이 버킷을 건드리지 못하고, 이 스택에서도 prevent_destroy로 막는다.
-#   - 키 접두사로 환경을 나눈다: staging/..., prod/... backend 태스크 역할은 자기 환경 접두사 아래로만 쓴다
-#     (modules/fargate PutTrainingSamples).
+#   - 키 접두사로 환경을 나눈다(prod/...). backend 태스크 역할은 자기 환경 접두사 아래로만 쓴다
+#     (modules/fargate PutTrainingSamples). 2026-12 계정 이전 때 옛 계정에서 옮긴 staging/ 접두사 객체도 그대로 있다.
+#     지우지 않는다.
 #   - 음성까지 저장하는 대상은 음성 저장(선택 동의)에 동의한 세션뿐이다. 동의하지 않은 익명 세션은 음성 없이 라벨
 #     JSON만 <환경>/_no-audio/ 아래에 남긴다 (KAN-274). 그 판정은 backend가 한다.
 #   - 버전 관리를 켠다. 같은 키로 덮어쓰거나 지워도 이전 버전이 남는다.
 #   - 수명주기(만료) 규칙은 두지 않는다. 음성은 Terraform이든 S3든 자동으로 지우지 않고, 지우는 판단은 사람이 한다.
 #   - force_destroy도 없다. 비어 있지 않은 버킷은 destroy가 실패한다.
 #
-# 적용 순서: 이 스택(bootstrap)이 먼저다. 버킷이 생긴 뒤에 envs/staging, envs/prod를 apply해야 backend가 없는 버킷에
+# 적용 순서: 이 스택(bootstrap)이 먼저다. 버킷이 생긴 뒤에 envs/prod를 apply해야 backend가 없는 버킷에
 # 쓰려다 실패하지 않는다 (docs/ops/secrets-ssm.md "음성 전용 S3 (KAN-269)" 절).
 
 variable "voice_reader_principal_arns" {
@@ -122,5 +123,5 @@ resource "aws_s3_bucket_policy" "voice" {
 
 output "voice_bucket" {
   value       = aws_s3_bucket.voice.bucket
-  description = "음성 전용 S3 버킷 (KAN-269). 두 환경이 staging/, prod/ 접두사로 나눠 쓴다. envs는 이 출력을 읽지 않고 같은 규칙(accentury-voice-<계정 ID>)으로 이름을 조립한다."
+  description = "음성 전용 S3 버킷 (KAN-269). prod는 prod/ 접두사를 쓴다. envs는 이 출력을 읽지 않고 같은 규칙(accentury-voice-<계정 ID>)으로 이름을 조립한다."
 }

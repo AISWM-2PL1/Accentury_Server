@@ -15,7 +15,7 @@ AWS_ACCOUNT_ID="${AWS_ACCOUNT_ID:-$(aws sts get-caller-identity --query Account 
 REGISTRY="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
 
 # 빌드 대상 아키텍처. 이미지마다 다르다.
-#   ai       linux/amd64 하나 (c7i.large, KAN-370). 빌드 머신을 따르면 애플 실리콘에서 arm64 이미지가 나오는데, 태그가
+#   ai       linux/amd64 하나 (t3.small, KAN-383). 빌드 머신을 따르면 애플 실리콘에서 arm64 이미지가 나오는데, 태그가
 #            IMMUTABLE이라 잘못 올린 SHA는 다시 올릴 수 없다 (그 커밋은 영영 배포 불가). 로컬 arm64 확인용이면
 #            PLATFORM=linux/arm64 로 넘긴다.
 #   backend  linux/amd64와 linux/arm64를 함께 담은 멀티 아키텍처 이미지 (KAN-381). Fargate 태스크는 ARM64(Graviton)이고,

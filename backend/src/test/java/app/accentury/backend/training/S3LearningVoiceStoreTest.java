@@ -42,10 +42,10 @@ class S3LearningVoiceStoreTest {
 
         assertEquals(List.of("la_7=" + OWNER), owners.records);
         assertEquals(2, s3.puts.size());
-        assertEquals("staging/_learning/GYEONGNAM/in-gn-2026.10.1/ic01c01/la_7.wav", s3.puts.get(0).request().key());
+        assertEquals("prod/_learning/GYEONGNAM/in-gn-2026.10.1/ic01c01/la_7.wav", s3.puts.get(0).request().key());
         assertEquals("audio/wav", s3.puts.get(0).request().contentType());
         assertArrayEquals(new byte[] {82, 73, 70, 70}, s3.puts.get(0).body(), "업로드 받은 바이트 그대로다");
-        assertEquals("staging/_learning/GYEONGNAM/in-gn-2026.10.1/ic01c01/la_7.json", s3.puts.get(1).request().key());
+        assertEquals("prod/_learning/GYEONGNAM/in-gn-2026.10.1/ic01c01/la_7.json", s3.puts.get(1).request().key());
         assertEquals(1.0, registry.get("accentury.training.samples").tag("result", "learning_saved").counter().count());
     }
 
@@ -99,7 +99,7 @@ class S3LearningVoiceStoreTest {
     }
 
     private S3LearningVoiceStore store(S3Client s3) {
-        return new S3LearningVoiceStore(s3, "voice-bucket", "staging", owners, consents, objectMapper,
+        return new S3LearningVoiceStore(s3, "voice-bucket", "prod", owners, consents, objectMapper,
                 Clock.fixed(SAVED_AT, ZoneOffset.UTC), registry);
     }
 

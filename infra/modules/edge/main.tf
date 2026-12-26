@@ -125,7 +125,7 @@ resource "aws_cloudfront_vpc_origin" "alb" {
 # ENI의 사설 IP에서 오므로 매칭되지 않는다. KAN-121이 이 방식을 폐기한 결정과도
 # 충돌한다. SG 규칙은 데이터 플레인만 막을 뿐 오리진 생성(Deploying)을 실패시키지
 # 않으며, 같은 apply 안에서 오리진 생성 직후 이 규칙이 만들어져 배포가 트래픽을
-# 흘리기 전에 자리를 잡는다. 실규칙 검증은 staging apply에서 한다 (KAN-121).
+# 흘리기 전에 자리를 잡는다. 실규칙 검증은 apply 뒤 실제 요청으로 한다 (KAN-121).
 data "aws_security_group" "cloudfront_vpc_origins" {
   vpc_id = var.vpc_id
 

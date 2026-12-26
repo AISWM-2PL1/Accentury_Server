@@ -18,16 +18,17 @@
 | environment | 레포 | 맡는 역할 | branch policy | 쓰는 곳 |
 | --- | --- | --- | --- | --- |
 | `prod` | 두 레포 | Server `accentury-prod-github-deploy`, App `accentury-prod-github-web-deploy` | Release | Server `deploy.yml`의 deploy job과 `e2e-smoke.yml`, App `web-deploy.yml`의 Release 배포 |
-| `build` | Server | `accentury-prod-github-build` (정책 `image-build`, ECR 읽기와 push만, KAN-376) | Dev | Server `deploy.yml`의 build job과 verify job |
-| `staging` | App | `accentury-staging-github-web-deploy` (옛 계정, 2026-12-13 삭제) | Dev | App `web-deploy.yml`의 Dev 배포. KAN-378에서 Release 전용으로 바꾸고 지운다 |
+| `build` | Server | `accentury-prod-github-build` (정책 `image-build`, ECR 읽기와 push만, KAN-376) | Dev | Server `deploy.yml`의 build, verify, verify-arm64, mark-verified job |
 
-빌드 역할의 environment는 Terraform `envs/prod`의 `github_build_environment`(`build`)와 같아야 한다. prod environment에 묶지 않은 것은 required reviewers 때문에 Dev 푸시마다 승인을 기다리게 되기 때문이다. Server 레포의 `staging` environment는 워크플로가 더 이상 쓰지 않아 KAN-379에서 지운다. 레포 분리(KAN-221)부터 2026-11-04까지는 역할 하나에 두 정책이 붙어 두 레포가 함께 맡았는데, 그러면 App 레포의 environment 토큰만으로 AI 호스트 root 셸과 ECS 배포까지 되어 신뢰 경계가 두 레포 중 약한 쪽으로 내려간다. 저장소는 `envs/*/variables.tf`의 `github_server_repository`, `github_app_repository`이고, environment와 변수는 두 레포에 각각 있다.
+environment는 Server에 `build`와 `prod`, App에 `prod`뿐이다. App의 Dev 병합은 웹을 테스트하고 빌드만 하므로 environment가 없다. staging environment는 App에서 2026-12-14(KAN-378), Server에서 KAN-379로 지웠다.
+
+빌드 역할의 environment는 Terraform `envs/prod`의 `github_build_environment`(`build`)와 같아야 한다. prod environment에 묶지 않은 것은 required reviewers 때문에 Dev 푸시마다 승인을 기다리게 되기 때문이다. 레포 분리(KAN-221)부터 2026-11-04까지는 역할 하나에 두 정책이 붙어 두 레포가 함께 맡았는데, 그러면 App 레포의 environment 토큰만으로 AI 호스트 root 셸과 ECS 배포까지 되어 신뢰 경계가 두 레포 중 약한 쪽으로 내려간다. 저장소는 `envs/*/variables.tf`의 `github_server_repository`, `github_app_repository`이고, environment와 변수는 두 레포에 각각 있다.
 
 각 역할의 신뢰 정책은 자기 레포의 이름만 있는 구형식과 숫자 ID가 붙는 불변 형식(`repo:AISWM-2PL1@295795156/Accentury_Server@1380964825:environment:{env}`) 둘을 허용한다. 두 레포는 불변 형식을 쓴다(2026-07-15 이후 생성 저장소 기본). 지금 ID는 Accentury_Server 1380964825, Accentury_App 1380964859다. 저장소를 옮기거나 다시 만들면 ID가 바뀌므로 `gh api repos/OWNER/REPO --jq '[.owner.id, .id]'`로 다시 받아 `envs/*/variables.tf`의 `github_server_repository`, `github_app_repository` 기본값을 맞춘다. 분리 전 레포 Accentury_Prototype(id 1308814203)은 아카이브라 어느 역할의 신뢰 정책에도 없다.
 
 ## deployment branch policy
 
-어느 브랜치가 어느 environment로 배포하는지는 deployment branch policy로 고정한다(prod = Release, build = Dev, App staging = Dev). 이것이 없으면 아무 브랜치의 워크플로가 environment를 지정해 역할을 맡을 수 있다. 빌드 역할도 ECR push와 verified 태그를 쥐고 있으므로 build를 Dev 하나로 묶는다.
+어느 브랜치가 어느 environment로 배포하는지는 deployment branch policy로 고정한다(prod = Release, build = Dev). 이것이 없으면 아무 브랜치의 워크플로가 environment를 지정해 역할을 맡을 수 있다. 빌드 역할도 ECR push와 verified 태그를 쥐고 있으므로 build를 Dev 하나로 묶는다.
 
 ```
 setup_env() {   # <레포> <environment> <브랜치>
@@ -54,20 +55,13 @@ prod의 승인 게이트는 GitHub environment `prod`의 **required reviewers**�
 | 변수 | 출처 | 쓰는 곳 |
 | --- | --- | --- |
 | `AWS_DEPLOY_ROLE_ARN` | `terraform output -raw github_deploy_role_arn` | `deploy.yml`의 deploy job, `e2e-smoke.yml` (prod 배포 역할) |
-| `AWS_BUILD_ROLE_ARN` | `terraform output -raw github_build_role_arn` | `deploy.yml`의 build job과 verify job (빌드 역할, environment `build`, KAN-376) |
+| `AWS_BUILD_ROLE_ARN` | `terraform output -raw github_build_role_arn` | `deploy.yml`의 build, verify, verify-arm64, mark-verified job (빌드 역할, environment `build`, KAN-376) |
 | `AWS_WEB_DEPLOY_ROLE_ARN` | `terraform output -raw github_web_deploy_role_arn` | App `web-deploy.yml` (웹 배포 역할, KAN-306) |
 | `WEB_BUCKET` | `terraform output -raw web_bucket` | App `web-deploy.yml` |
 | `CLOUDFRONT_DISTRIBUTION_ID` | `terraform output -raw cloudfront_distribution_id` | App `web-deploy.yml` |
 | `APP_DOMAIN` | `terraform output -raw domain` | E2E 스모크 대상(KAN-128). `deploy.yml`, `e2e-smoke.yml` |
 
-변수는 읽는 레포에 넣는다. `AWS_DEPLOY_ROLE_ARN`, `AWS_BUILD_ROLE_ARN`, `APP_DOMAIN`은 Server에, `AWS_WEB_DEPLOY_ROLE_ARN`, `WEB_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`는 App에 넣는다. 변수 이름을 나누기 전(KAN-306 이전) App 두 environment에 넣어 둔 `AWS_DEPLOY_ROLE_ARN`(값은 웹 배포 역할)과 `APP_DOMAIN`은 아직 남아 있다. App Release 브랜치의 `web-deploy.yml`이 승격 전까지 옛 이름 `AWS_DEPLOY_ROLE_ARN`을 읽으므로, App의 변수 이름 변경(App PR #63)이 Release까지 승격된 뒤에 두 environment에서 지운다. `APP_DOMAIN`은 App이 읽은 적이 없어 언제 지워도 된다.
-
-```
-for env in staging prod; do
-  gh variable delete AWS_DEPLOY_ROLE_ARN -e "$env" -R AISWM-2PL1/Accentury_App
-  gh variable delete APP_DOMAIN          -e "$env" -R AISWM-2PL1/Accentury_App
-done
-```
+변수는 읽는 레포에 넣는다. `AWS_DEPLOY_ROLE_ARN`, `AWS_BUILD_ROLE_ARN`, `APP_DOMAIN`은 Server에, `AWS_WEB_DEPLOY_ROLE_ARN`, `WEB_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`는 App에 넣는다. 변수 이름을 나누기 전(KAN-306 이전) App에 넣어 두었던 `AWS_DEPLOY_ROLE_ARN`(값은 웹 배포 역할)과 `APP_DOMAIN`은 App prod environment에 더 없다(2026-12-20 확인).
 
 아래 블록은 Server 클론의 `infra/envs/<env>`에서 돌리므로 `-R`을 빼면 gh가 현재 클론(Accentury_Server)에만 넣는다. 그래서 줄마다 `-R`을 명시한다.
 
@@ -86,7 +80,7 @@ gh variable set APP_DOMAIN                 -e "$env"  -R AISWM-2PL1/Accentury_Se
 
 ## Dev 룰셋의 required check
 
-Dev 룰셋(ruleset `Dev`)은 PR 병합 전에 `check-branch-name`, `backend-test`, `ai-test`, `compose-smoke`(KAN-376)를 요구한다. 네 job 모두 경로 필터를 워크플로 레벨 `paths`가 아니라 job 레벨 `if`로 걸어, 관련 없는 PR에서는 skipped로 끝나고 skipped는 통과로 친다(`test.yml` 머리말). 새 job을 required로 올릴 때는 그 job이 든 워크플로가 Dev에 먼저 병합된 뒤에 룰셋을 고친다. 순서가 반대면 그 job이 없는 PR이 Expected 상태로 막힌다.
+Dev 룰셋(ruleset `Dev`)은 PR 병합 전에 `check-branch-name`, `backend-test`, `ai-test`, `compose-smoke`(KAN-376)를 요구한다. `edge-test`와 `terraform`(KAN-380)은 아직 required가 아니다(안정화 뒤 별도 결정). 이 job들은 모두 경로 필터를 워크플로 레벨 `paths`가 아니라 job 레벨 `if`로 걸어(`check-branch-name`은 필터 없이 늘 돈다), 관련 없는 PR에서는 skipped로 끝나고 skipped는 통과로 친다(`test.yml` 머리말). 새 job을 required로 올릴 때는 그 job이 든 워크플로가 Dev에 먼저 병합된 뒤에 룰셋을 고친다. 순서가 반대면 그 job이 없는 PR이 Expected 상태로 막힌다.
 
 ```
 gh api repos/AISWM-2PL1/Accentury_Server/rulesets --jq '.[] | [.id, .name] | @tsv'
@@ -97,7 +91,7 @@ gh api repos/AISWM-2PL1/Accentury_Server/rulesets/<id> --jq '.rules[] | select(.
 
 ### GA4 계측 변수 (KAN-33)
 
-`GA4_MEASUREMENT_ID`는 apply 출력이 아니라 Firebase 콘솔의 웹 데이터 스트림에서 나온다(`G-`로 시작). environment마다 **다른 스트림**을 둔다. 같은 ID를 쓰면 staging 확인 트래픽이 prod 집계에 섞인다. 비워 두면 그 환경의 번들은 계측 없이 빌드되고 배포는 그대로 된다.
+`GA4_MEASUREMENT_ID`는 apply 출력이 아니라 Firebase 콘솔의 웹 데이터 스트림에서 나온다(`G-`로 시작). 웹을 배포하는 environment는 prod 하나라 값도 prod에만 넣는다. 배포 environment를 더 만들면 그쪽에는 **다른 스트림**을 둔다. 같은 ID를 쓰면 확인 트래픽이 prod 집계에 섞인다. 비워 두면 번들은 계측 없이 빌드되고 배포는 그대로 된다.
 
 ```
 gh variable set GA4_MEASUREMENT_ID -R AISWM-2PL1/Accentury_App -e prod --body G-XXXXXXXXXX
@@ -107,7 +101,7 @@ gh variable set GA4_MEASUREMENT_ID -R AISWM-2PL1/Accentury_App -e prod --body G-
 
 `ADSENSE_CLIENT_ID`와 `ADSENSE_SLOT_ID`는 AdSense 콘솔에서 나온다. 앞쪽이 게시자 ID(`ca-pub-` + 숫자. 지금 발급되는 값은 16자리인데 App `web-deploy.yml`의 ads.txt 스텝은 자릿수를 고정하지 않고 `^ca-pub-[0-9]+$`로 숫자 여부만 본다, 리뷰 P1-4)이고, 뒤쪽이 광고 단위를 만들면 생기는 슬롯 ID다.
 
-**prod에만 둔다.** GA4처럼 집계가 섞여서가 아니라 승인 대상이 prod 하나이기 때문이다. AdSense는 심사를 통과한 사이트에만 광고를 내려주므로 staging에 값을 넣어도 빈 슬롯만 선다. 등록 시점도 그래서 늦다. 사이트 승인이 나고 광고 단위를 만든 **뒤에** 둘을 함께 넣는다. 하나만 넣은 환경은 아예 안 넣은 환경과 똑같이 광고 없는 번들이 된다(App 레포 `web/src/ads/adsense.ts`의 `adSenseIdsFromEnv`).
+**prod에만 둔다.** AdSense는 심사를 통과한 사이트에만 광고를 내려주고 승인 대상은 prod 도메인 하나라, 다른 도메인에 값을 넣어도 빈 슬롯만 선다. 등록 시점도 그래서 늦다. 사이트 승인이 나고 광고 단위를 만든 **뒤에** 둘을 함께 넣는다. 하나만 넣은 환경은 아예 안 넣은 환경과 똑같이 광고 없는 번들이 된다(App 레포 `web/src/ads/adsense.ts`의 `adSenseIdsFromEnv`).
 
 ```
 gh variable set ADSENSE_CLIENT_ID -R AISWM-2PL1/Accentury_App -e prod --body ca-pub-XXXXXXXXXXXXXXXX
@@ -122,15 +116,23 @@ gh variable set ADSENSE_SLOT_ID   -R AISWM-2PL1/Accentury_App -e prod --body XXX
 
 | 대상 | 고정 방식 | 갱신 |
 | --- | --- | --- |
-| `.github/workflows/*.yml`의 `uses:` 7종 | commit SHA, 뒤 주석에 버전 | Dependabot `github-actions` |
+| `.github/workflows/*.yml`의 `uses:` 10종 | commit SHA, 뒤 주석에 버전 | Dependabot `github-actions` |
 | `backend/Dockerfile`(`eclipse-temurin:25-jdk`, `25-jre`), `ai/Dockerfile.fake`(`python:3.12-slim`) | 멀티 아키텍처 인덱스 digest. 로컬(arm64)과 CI(amd64)가 같은 줄로 빌드한다. | Dependabot `docker`(`/backend`, `/ai`). `python`은 digest 갱신만 받고 minor/major 상승은 `ignore`로 막는다(아래). |
 | `ai/Dockerfile`의 베이스(`accentury/ai-model`) | ECR 불변 태그(모델 해시) | 대상 아님. [deploy.md "모델 교체"](deploy.md#모델-교체-kan-22) |
 | `ai/requirements.txt` | 버전 범위 | Dependabot `pip`(`/ai`, `increase-if-necessary`). 범위가 새 버전을 막게 됐을 때만 PR을 올린다. |
 | `ai/requirements.lock` | 버전과 해시 | Dependabot이 알아보는 이름이 아니다. 사람이 다시 만든다(`ai/README.md` "의존성 잠금"). |
+| `backend/build.gradle`의 라이브러리 | 버전(Spring Boot BOM 포함) | Dependabot `gradle`(`/backend`, KAN-323). 병합 여부는 그 PR의 `backend-test`와 `compose-smoke`를 보고 정한다. |
 
-고정한 값은 저절로 움직이지 않으므로 Dependabot(`.github/dependabot.yml`)이 **월 1회, 생태계마다 PR 하나**로 갱신을 올린다(생태계 3종: `github-actions`, `docker`, `pip`). 그 PR의 브랜치명은 `dependabot/...`으로 고정이라, 브랜치 네이밍 검사(`branch-name.yml`)는 PR을 연 계정이 `dependabot[bot]`일 때만 그 접두사를 통과시킨다. 병합하면 여느 Dev 병합처럼 빌드와 러너 검증이 돈다.
+고정한 값은 저절로 움직이지 않으므로 Dependabot(`.github/dependabot.yml`)이 **월 1회, 생태계마다 PR 하나**로 갱신을 올린다(생태계 4종: `github-actions`, `docker`, `pip`, `gradle`(KAN-323)). 그 PR의 브랜치명은 `dependabot/...`으로 고정이라, 브랜치 네이밍 검사(`branch-name.yml`)는 PR을 연 계정이 `dependabot[bot]`일 때만 그 접두사를 통과시킨다. 병합하면 여느 Dev 병합처럼 빌드와 러너 검증이 돈다.
 
 `python` 이미지는 Dependabot이 minor/major로 올리지 않고 digest 갱신만 받는다(`dependabot.yml`의 `ignore`, `directories` 항목은 디렉터리별 ignore가 없어서 `/backend`와 `/ai`의 모든 `python` 이미지에 걸린다). 파이썬 버전이 `ai/requirements.lock`과 모델 전달본에 묶여 있기 때문이며, 이유와 올릴 때 함께 바꿀 곳(`test.yml`의 `ai-test` 포함)은 [`ai/README.md` "의존성 잠금"](../../ai/README.md#의존성-잠금)이 정본이다. 영구 고정이 아니라 Python 3.12 보안 지원이 끝나는 2028-10 전에 푼다. `ai-test`가 `ai/Dockerfile.fake`를 빌드하므로 베이스와 잠금 파일이 어긋나는 PR은 `ignore`와 무관하게 CI에서 잡힌다.
+
+워크플로의 `GITHUB_TOKEN` 권한은 저장소 기본값에 맡기지 않고 선언한다 (KAN-323). `test.yml`은 워크플로 레벨에
+`contents: read`, `pull-requests: read`(paths-filter가 PR 변경 파일을 API로 읽는다)만 두고 모든 job이 그대로 쓴다.
+job 레벨 선언은 워크플로 값을 합치지 않고 덮어쓰므로, 권한이 더 필요한 job을 만들면 그 job에 전부 다시 적는다.
+`branch-name.yml`은 토큰을 쓰지 않아 `permissions: {}`이고, `deploy.yml`은 `contents: read`와 OIDC용 `id-token: write`,
+`e2e-smoke.yml`은 job 레벨에 같은 두 권한이다. 저장소 Settings > Actions > General > Workflow permissions는
+"Read repository contents and packages permissions"여야 하고 지금 그렇다(`gh api repos/AISWM-2PL1/Accentury_Server/actions/permissions/workflow`의 `default_workflow_permissions`가 `read`).
 
 워크플로에 새 action을 더하거나 손으로 올릴 때는 태그가 가리키는 commit SHA를 받아 적는다.
 

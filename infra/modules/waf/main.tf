@@ -587,8 +587,8 @@ resource "aws_wafv2_web_acl" "this" {
 
   # ---- 40. AWSManagedRulesAmazonIpReputationList (KAN-244) ----
   # 아마존 위협 인텔리전스가 봇, 정찰, DDoS 출처로 분류한 IP. 이미 Block인 다른 규칙과 달리 새로
-  # 들어오는 규칙이라 var.ip_reputation_enforce로 따로 Count 관찰을 거친다 - 두 환경 Count로
-  # 시작해 staging에서 일주일 관찰한 뒤 staging부터 Block, prod가 뒤따른다 (2026-10-02 결정).
+  # 들어오는 규칙이라 var.ip_reputation_enforce로 따로 Count 관찰을 거친다 - Count로 두고
+  # 앱 출시 뒤 prod의 Count 로그를 보고 Block으로 바꾼다 (2026-10-29 결정, docs/ops/waf-edge.md).
   # 오탐은 주로 공용 VPN과 클라우드 대역에서 나므로 관찰 로그의 IP를 그 관점으로 본다.
   rule {
     name     = "aws-ip-reputation"

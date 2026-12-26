@@ -1,6 +1,6 @@
 # 슬랙 알림 (KAN-273): AWS Chatbot(Amazon Q Developer in chat applications)이 SNS 토픽을 슬랙 채널로 옮긴다.
 #
-#   #infra-alerts  두 환경. AI ASG의 오토스케일링 확대/축소와 시작 실패(EventBridge -> Lambda scale_notify), ai-disk-high 경보(monitoring 모듈).
+#   #infra-alerts  모든 환경. AI ASG의 오토스케일링 확대/축소와 시작 실패(EventBridge -> Lambda scale_notify), ai-disk-high 경보(monitoring 모듈).
 #                  prod 토픽에는 GuardDuty 결과(심각도 4 이상)도 온다. 규칙, 대상, 정책 허용, 전달 실패 경보 모두 이 모듈 (KAN-310).
 #   #daily-user    prod만(report_enabled). 음성 버킷을 2시간마다 세는 Lambda의 응시 현황 리포트.
 #
@@ -11,11 +11,11 @@
 # 서울에 둔다. 한 채널 설정에 다른 리전 토픽을 붙일 수 있다 (Chatbot 관리자 안내서 "Add Amazon SNS topics").
 #
 # 채널 하나에는 계정당 Chatbot 채널 설정을 하나만 만들 수 있다 (2026-10-13 실측: 같은 채널로 두 번째를 만들면
-# InvalidRequestException "has already been configured for AWS account"). 그래서 두 환경이 각자 채널 설정을 갖지 않고
+# InvalidRequestException "has already been configured for AWS account"). 그래서 환경마다 채널 설정을 갖지 않고
 # channel_configs_enabled인 환경(prod) 하나가 채널 설정을 모두 갖는다. #infra-alerts 설정에는 자기 토픽과 함께
-# infra_alerts_peer_envs(staging)의 토픽을 이름 규칙으로 조립해 붙인다. 그 환경은 토픽, 규칙, 경보만 만든다.
+# infra_alerts_peer_envs(다른 환경, 지금은 없다)의 토픽을 이름 규칙으로 조립해 붙인다. 그 환경은 토픽, 규칙, 경보만 만든다.
 # 피어 환경을 새로 지어 토픽이 다시 생기면 구독이 끊긴다. 토픽 ARN은 이름 규칙이라 그대로여서 이 환경의 plan은 변경 없음으로
-# 나온다 - 채널 설정을 -replace로 다시 만들어야 구독이 다시 붙는다 (docs/ops/alarms.md "staging을 다시 지은 뒤", Codex 리뷰 반영).
+# 나온다 - 채널 설정을 -replace로 다시 만들어야 구독이 다시 붙는다 (docs/ops/alarms.md "다른 환경의 토픽 붙이기", Codex 리뷰 반영).
 #
 # 슬랙 워크스페이스 승인(OAuth)은 Terraform이 못 한다 - 콘솔에서 사람이 한 번 하고 그 ID를 slack_team_id로 받는다
 # (docs/ops/alarms.md "처음 한 번 사람이 하는 일"). 채널에 Chatbot 앱을 초대하는 것도 사람이다.
@@ -411,6 +411,23 @@ data "aws_iam_policy_document" "report" {
     }
   }
 
+  # 세션의 유입(웹, iOS, Android)은 S3 키에 없어 backend의 "세션 생성" 로그에서 조회한다. 조회 시작은 이 로그 그룹만 된다.
+  statement {
+    sid     = "QueryBackendLogs"
+    actions = ["logs:StartQuery"]
+    resources = [
+      "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${var.backend_log_group_name}",
+      "arn:aws:logs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:log-group:${var.backend_log_group_name}:*",
+    ]
+  }
+
+  # 리소스 수준 권한이 없는 동작이라 "*"다. 조회 ID를 알아야 결과를 읽을 수 있다.
+  statement {
+    sid       = "ReadQueryResults"
+    actions   = ["logs:GetQueryResults"]
+    resources = ["*"]
+  }
+
   statement {
     sid       = "PublishReport"
     actions   = ["sns:Publish"]
@@ -453,14 +470,16 @@ resource "aws_lambda_function" "report" {
   source_code_hash = data.archive_file.report[0].output_base64sha256
   # 매번 버킷 전체를 나열해 실행 시간이 객체 수에 비례한다. 객체 약 12만 개에서 256MB/120초가 타임아웃 나서
   # 1024MB(CPU도 함께 는다)/600초로 올렸다. 1024MB에서 39초였다.
-  timeout          = 600
-  memory_size      = 1024
+  timeout     = 600
+  memory_size = 1024
 
   environment {
     variables = {
       REPORT_ENV   = var.env
       VOICE_BUCKET = var.voice_bucket_name
       TOPIC_ARN    = aws_sns_topic.report[0].arn
+
+      BACKEND_LOG_GROUP = var.backend_log_group_name
     }
   }
 

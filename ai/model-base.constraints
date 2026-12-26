@@ -1,5 +1,4 @@
-# 모델 전달본 이미지(accentury/ai-model:7860a53)에 깔려 있는 파이썬 패키지 목록 (KAN-246, KAN-326, KAN-370). 기본 파이썬에서 torch는
-# 빠졌고, OpenVINO 패키지는 /opt/venv-ov에 따로 있어 이 목록에 없다.
+# 모델 이미지(accentury/ai-model:e265c0d)에 깔려 있는 파이썬 패키지 목록 (KAN-246, KAN-383).
 # requirements.lock을 만들 때 제약(-c)으로 쓴다 - 전달본과 겹치는 패키지를 전달본과 같은 버전으로 잠가
 # 이미지 빌드의 pip가 전달본 쪽 패키지를 건드리지 않게 한다. 손으로 고치지 않는다.
 # 모델 태그(ai/Dockerfile의 MODEL_TAG)를 바꾸면 다시 받는다 (README.md "의존성 잠금").
@@ -28,6 +27,8 @@ requests==2.34.2
 safetensors==0.8.0
 scipy==1.18.0
 setuptools==84.0.0
+sherpa-onnx-core==2.0.4
+sherpa_onnx==2.0.4
 soundfile==0.14.0
 sympy==1.14.0
 tokenizers==0.22.2

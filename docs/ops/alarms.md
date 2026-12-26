@@ -16,7 +16,7 @@ CloudWatch 경보 전체 목록, 이메일(SNS)과 슬랙(AWS Chatbot) 알림 �
 ## 경보 전체 목록
 
 prod는 무인으로 돈다. 서버가 죽은 것을 사용자보다 먼저 알아야 하므로 SNS 토픽
-하나(`accentury-{env}-alerts`)에 이메일 구독을 걸고 CloudWatch 경보를 붙인다. 두 환경 각 1벌이다.
+하나(`accentury-{env}-alerts`)에 이메일 구독을 걸고 CloudWatch 경보를 붙인다. 환경마다 1벌이고 지금 환경은 prod 하나다.
 경보 이름은 전부 `accentury-{env}-` 접두사가 붙는다. 아래 표는 2026-12-16 코드 기준이다 (KAN-381).
 
 ### monitoring 모듈 (15개, 알림 경보)
@@ -33,7 +33,7 @@ prod는 무인으로 돈다. 서버가 죽은 것을 사용자보다 먼저 알�
 | `ai-unhealthy` | `accentury/ai` `Healthy` (차원 env, ai 호스트 타이머) | 1분 최대 < 1이 3회 연속 | `breaching` | | KAN-36, 통계는 KAN-201, 정본은 KAN-381 |
 | `ai-circuit-open` | `accentury/backend` `accentury.ai.circuit.state.value` (차원 env, backend Micrometer) | 1분 최대 >= 2(열림)가 2회 연속 | `notBreaching` | | KAN-36 |
 | `ai-disk-high` | `accentury/ai` `RootDiskUsedPercent` (차원 env, ai 호스트 타이머) | 1분 최대 >= 80%가 3회 연속 | `notBreaching` | 예 | KAN-36 B단계 |
-| `ai-mem-high` | `accentury/ai` `MemoryUsedPercent` (차원 env, 호스트 대비, ai 호스트 타이머) | 1분 최대 >= 82%가 2회 연속 | `notBreaching` | | KAN-36 B단계, KAN-370 |
+| `ai-mem-high` | `accentury/ai` `MemoryUsedPercent` (차원 env, 호스트 대비, ai 호스트 타이머) | 1분 최대 >= 88%가 2회 연속 | `notBreaching` | | KAN-36 B단계, KAN-383 |
 | `ai-temp-residue` | `accentury/ai` `TempFiles` | 5분 최대 >= 20이 2회 연속 | `notBreaching` | | KAN-38 |
 | `analysis-backlog-high` | `accentury.analysis.processing.value` | 1분 최대 >= 12가 5회 연속 | `notBreaching` | | KAN-38, 임계 KAN-172 |
 | `analysis-timeouts-high` | `accentury.analysis.timeouts.count` (stuck + lost 합) | 5분 합 > 5 | `notBreaching` | | KAN-38 |
@@ -61,13 +61,13 @@ GuardDuty 결과를 `#infra-alerts`로 보내는 규칙의 전달 실패를 본�
 - `no-healthy-target`, `ai-unhealthy`는 결측을 장애로 센다. 그래서 스택을 새로 apply한 직후와 ai 인스턴스 교체 직후 몇 분은 한 번 울고, 대상이 뜨면 OK 알림이 따라온다.
 - 나머지는 결측을 정상으로 센다. 트래픽이 0인 시간대에는 지표가 나오지 않기 때문이다.
 - `alb-5xx`가 이미 ALARM인 상태에서 트래픽이 완전히 끊기면 해제되지 않고 ALARM에 머물 수 있다. 경보를 다시 평가하려면 데이터포인트가 최소 하나는 필요하다. 정상 요청이 들어오면 OK로 돌아온다.
-- `rds-free-storage`의 `missing`은 staging RDS를 중지한 동안 상태를 바꾸지 않는다는 뜻이다.
+- `rds-free-storage`는 `missing`이라 결측을 장애로도 정상으로도 세지 않는다. RDS가 멈춰 평가 구간이 전부 결측이면 ALARM이 아니라 INSUFFICIENT_DATA로 가고, 그 상태에는 액션이 없어 메일이 나가지 않는다.
 - 토픽에 SSE를 켜지 않는다. 켜면 경보는 ALARM인데 메일만 조용히 안 오는 상태가 된다(이유는 decisions).
 
 ## 수신 주소와 구독 확인
 
 수신 주소는 `envs/{env}/variables.tf`의 `alert_email` 기본값이다.
-두 환경이 같은 값이라 `github_server_repository`와 같은 이유로 tfvars가 아니라 기본값에 둔다.
+환경이 늘어도 같은 주소를 쓰도록 `github_server_repository`와 같은 이유로 tfvars가 아니라 기본값에 둔다.
 환경별로 나누려면 해당 tfvars에 `alert_email = "..."` 한 줄을 넣으면 된다.
 
 SNS 이메일 구독은 Terraform이 확인까지 해 줄 수 없다. apply 직후 상태는
@@ -94,7 +94,7 @@ aws cloudwatch describe-alarms \
 output `alarm_names`는 14개만 준다. `translation-quota-exhausted`가 빠져 있다. 전부 보려면 접두사로 조회한다 (monitoring 모듈 15개, prod는 slack-alerts의 `guardduty-delivery-failed`를 더해 16개). AI와 backend의 오토스케일링 경보는 KAN-381에서 정책과 함께 없어졌다.
 
 ```
-aws cloudwatch describe-alarms --alarm-name-prefix accentury-staging- \
+aws cloudwatch describe-alarms --alarm-name-prefix accentury-prod- \
   --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
 ```
 
@@ -104,40 +104,17 @@ aws cloudwatch describe-alarms --alarm-name-prefix accentury-staging- \
 
 ### backend 경보 (`no-healthy-target`, `alb-5xx`)
 
-서비스의 태스크 수를 0으로 내려서 한다. 태스크 하나를
-`stop-task`로 죽이면 ECS가 2분에서 3분 안에 교체해 버려 `no-healthy-target`의 2회 연속과
-`alb-5xx`의 2분이 채 안 찬다. desired 0이면 대상
-그룹이 비어 `HealthyHostCount` 0과 ALB 503이 트래픽 있는 동안 함께 나온다. Terraform이
-desired_count 1을 아는 상태라 **실증 뒤 반드시 1로 되돌리고** `terraform plan`이 No changes인지 본다.
+실제 조건으로 세우려면 서비스의 태스크 수를 0으로 내린 채 요청을 3분 동안 흘려보내야 한다. 태스크 하나를
+`stop-task`로 죽이면 ECS가 2분에서 3분 안에 교체해 버려 `no-healthy-target`의 2회 연속과 `alb-5xx`의 2분이 채 안 차고,
+`alb-5xx`는 결측이 `notBreaching`이라 요청을 한 분에 몰아 보내면 "2회 연속"이 성립하지 않는다. 이 실증은
+KAN-134(2026-08-28)와 KAN-165(2026-09-02) 때 했고 측정치는 history에 있다. prod에서 태스크를 0으로 내리면 그동안 모든
+API 요청이 503이므로 이 실증은 하지 않는다. 알림 경로만 경보 상태를 잠깐 바꿔 본다.
 
 ```
-aws ecs update-service --cluster accentury-staging --service backend --desired-count 0
+aws cloudwatch set-alarm-state --alarm-name accentury-prod-no-healthy-target --state-value ALARM --state-reason "알림 경로 확인"
 ```
 
-여기까지로 `no-healthy-target`이 선다. 대상이 0개가 되면 지표가 결측이 되고 결측이 breaching이라 2회 연속 조건이 충족된다(결측 유예 때문에 수 분 더 걸린다).
-
-`alb-5xx`는 **2분 이상 요청을 계속 보내야** 선다. 20건을 한 번에 몰아치면 그것이
-전부 한 분에 들어가고 다음 분은 결측이 되는데, 결측이 `notBreaching`이라 "2회 연속"이
-성립하지 않는다. 3분 동안 흘려보낸다.
-
-```
-end=$(( $(date +%s) + 180 ))
-while [ "$(date +%s)" -lt "$end" ]; do
-  for i in $(seq 1 6); do
-    curl -s -o /dev/null -w '%{http_code} ' \
-      "https://<staging 도메인>/v0/tests/<활성 버전>"
-  done
-  echo " @ $(date +%H:%M:%S)"
-  sleep 10
-done
-```
-
-분당 약 36건이라 임계치 5를 세 분 연속 넘긴다. 복구는 태스크 수를 되돌리면 된다.
-새 태스크가 healthy가 되면 두 경보가 OK로 돌아온다.
-
-```
-aws ecs update-service --cluster accentury-staging --service backend --desired-count 1
-```
+이메일이 오는지 본다. 경보는 곧 실제 상태(OK)로 돌아오고 OK 메일이 따라온다.
 
 ### AI 경보 (`ai-unhealthy`, `ai-circuit-open`)
 
@@ -146,21 +123,26 @@ ai 호스트의 컨테이너를 내려서 실증한다. 회로는 backend가 AI 
 스모크의 업로드 단계, 또는 앱). `ai-unhealthy`는 트래픽 없이 3분 안팎에 선다. 같은 3분에 호스트가 ASG에 Unhealthy를 알려
 인스턴스 교체가 시작된다 (KAN-381) - 회로 경보만 보고 교체는 보지 않으려면 3분 안에 아래 복구를 보낸다.
 
+**prod에서 하므로 그동안 분석이 멈춘다.** AI가 1대라(KAN-381) 컨테이너를 내린 동안 들어온 녹음은 분석되지 않고, 회로가
+열린 뒤에는 업로드가 503 `ANALYSIS_UNAVAILABLE`로 끊긴다. 사용자가 적은 시각을 정하고 채널에 미리 알린 뒤에 한다.
+[ai-host.md "내부 ALB에서 옮기는 순서"](ai-host.md#내부-alb에서-옮기는-순서-kan-381-한-번만) 7번의 실패 주입과 같은 일이다.
+
 ```
 aws ssm send-command --document-name AWS-RunShellScript \
-  --targets Key=tag:Name,Values=accentury-staging-ai \
+  --targets Key=tag:Name,Values=accentury-prod-ai \
   --parameters 'commands=["cd /opt/accentury && docker compose --env-file /run/accentury/compose.env stop ai"]'
 # 복구
 aws ssm send-command --document-name AWS-RunShellScript \
-  --targets Key=tag:Name,Values=accentury-staging-ai \
+  --targets Key=tag:Name,Values=accentury-prod-ai \
   --parameters 'commands=["systemctl reload accentury"]'
 ```
 
-ASG 교체는 위처럼 컨테이너를 3분 넘게 내려 두거나(호스트가 Unhealthy를 알린다) 인스턴스를 강제 종료해 본다. 새 인스턴스가
+ASG 교체는 위처럼 컨테이너를 3분 넘게 내려 두거나(호스트가 Unhealthy를 알린다) 인스턴스를 강제 종료해 본다. 어느 쪽이든
+새 인스턴스가 준비될 때까지(첫 부팅 약 3분 20초) 분석이 멈춘다. 새 인스턴스가
 뜨고 이름을 넘겨받아(레코드 UPSERT, 시작 수명 주기 훅 완료) backend 회로가 닫힐 때까지의 시간을 티켓에 기록한다.
 
 ```
-id=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names accentury-staging-ai \
+id=$(aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names accentury-prod-ai \
   --query 'AutoScalingGroups[0].Instances[0].InstanceId' --output text)
 aws ec2 terminate-instances --instance-ids "$id"
 ```
@@ -169,9 +151,9 @@ aws ec2 terminate-instances --instance-ids "$id"
 
 ### AI 호스트 자원 경보 (`ai-disk-high`, `ai-mem-high`)
 
-임계를 잠깐 낮춰 실증한다. `put-metric-alarm`으로 임계만 낮춰(예: 디스크 80 -> 20, 메모리 82 -> 50)
+임계를 잠깐 낮춰 실증한다. `put-metric-alarm`으로 임계만 낮춰(예: 디스크 80 -> 20, 메모리 88 -> 50)
 ALARM을 보고, `terraform apply`가 그 드리프트를 되돌리는 것으로 OK를 본다. **실증 뒤 반드시 apply로 임계를 되돌리고** `terraform plan`이 No changes인지 본다. 디스크를 실제로
-채우는 방법(`fallocate`)도 지표 경로가 같아 결과가 다르지 않다. 실제 임계(80, 82)로 ALARM이 서는
+채우는 방법(`fallocate`)도 지표 경로가 같아 결과가 다르지 않다. 실제 임계(80, 88)로 ALARM이 서는
 데는 조건 길이(디스크 3분, 메모리 2분)가 더해진다.
 
 ## 슬랙 알림 (KAN-273)
@@ -182,14 +164,14 @@ ALARM을 보고, `terraform apply`가 그 드리프트를 되돌리는 것으로
 
 | 채널 | 환경 | 내용 | 경로 |
 | --- | --- | --- | --- |
-| `#infra-alerts` | 두 환경 | AI 인스턴스 교체(시작과 종료)와 시작 실패. KAN-381 전에는 오토스케일링 확대와 축소였다 | ASG 이벤트 -> EventBridge 규칙 3개 -> Lambda `accentury-{env}-scale-notify`(희망 용량 조회) -> `accentury-{env}-slack-infra-alerts` -> Chatbot |
-| `#infra-alerts` | 두 환경 | `ai-disk-high`와 `result-wait-high`(KAN-284)의 ALARM과 OK (이메일도 그대로 간다) | 경보 -> `accentury-{env}-slack-infra-alerts` -> Chatbot |
+| `#infra-alerts` | 환경마다 (지금 prod) | AI 인스턴스 교체(시작과 종료)와 시작 실패. KAN-381 전에는 오토스케일링 확대와 축소였다 | ASG 이벤트 -> EventBridge 규칙 3개 -> Lambda `accentury-{env}-scale-notify`(희망 용량 조회) -> `accentury-{env}-slack-infra-alerts` -> Chatbot |
+| `#infra-alerts` | 환경마다 (지금 prod) | `ai-disk-high`와 `result-wait-high`(KAN-284)의 ALARM과 OK (이메일도 그대로 간다) | 경보 -> `accentury-{env}-slack-infra-alerts` -> Chatbot |
 | `#infra-alerts` | prod만 (`slack_guardduty_findings_enabled`, GuardDuty는 계정 단위) | GuardDuty 결과 중 심각도 4 이상 (Medium, High, Critical) | GuardDuty -> EventBridge 규칙 `accentury-prod-guardduty-findings` -> `accentury-prod-slack-infra-alerts` -> Chatbot |
 | `#daily-user` | prod만 (`voice_report_enabled`) | 응시 현황 리포트, KST 08시부터 24시까지 짝수 정각 | Scheduler -> Lambda `accentury-prod-voice-report` -> `accentury-prod-slack-daily-user` -> Chatbot |
 
 - 배포의 instance refresh(이미지 배포, AMI 교체)가 내는 시작과 종료는 알리지 않는다. 규칙이 이벤트의 `Cause`에
   `instance refresh`가 들어 있으면 거른다. 시작 실패는 원인과 무관하게 알린다.
-- 메시지 머리의 `[staging]`/`[prod]`로 환경을 구분한다. 두 환경이 `#infra-alerts` 하나를 함께 쓴다.
+- Lambda가 만드는 메시지(교체 알림, 리포트)는 머리에 환경 라벨 `[prod]`가 붙는다. 환경을 더 지어 `#infra-alerts`를 함께 쓰면 이 라벨로 구분한다.
 - 1대 고정(KAN-381) 뒤에는 교체할 때 `AI 호스트 1대 늘었습니다 (현재: 1대)`와 `1대 줄었습니다 (현재: 1대)`가 이어서 온다 -
   문구는 확대와 축소 시절 그대로다. 확대와 축소 알림의 제목은 `[prod] AI 호스트 1대 늘었습니다 (현재: 3대)`처럼 변경 뒤 희망 용량을 붙인다. 슬랙 배너에는
   제목만 보인다. 이벤트에는 대수 필드가 없어(Cause 문장 끝 `from 2 to 3`에만 있다) Lambda `scale_notify`가 ASG의
@@ -197,8 +179,8 @@ ALARM을 보고, `terraform apply`가 그 드리프트를 되돌리는 것으로
   붙이지 않는다 (희망 용량은 늘었지만 실제로 늘지 않았다). 문구는 `scale_notify/scale_notify.py`의 `TITLES`다.
 - Chatbot 채널 설정은 서울에 API가 없어 `aws.chatbot` provider(us-east-2)로 만든다. 토픽과 규칙과 Lambda는 서울이다.
 - 슬랙 채널 하나에는 계정당 Chatbot 채널 설정을 하나만 만들 수 있다. 그래서 prod(`slack_channel_configs_enabled = true`)가 두 채널 설정을 모두 갖는다.
-  staging이 있으면 `#infra-alerts` 설정에 staging 토픽(`slack_infra_alerts_peer_envs = ["staging"]`)도 붙이고, staging은 토픽과 규칙, 경보만
-  만든다. 처음 적용도 staging(토픽 생성)이 먼저다. 새 계정(2026-12, KAN-373)에는 staging이 없어 이 값이 `[]`다.
+  같은 계정에 다른 환경을 지으면 그 환경은 토픽과 규칙, 경보만 만들고, 그 토픽은 prod의 `#infra-alerts` 설정이
+  `slack_infra_alerts_peer_envs`로 붙인다 (아래 "다른 환경의 토픽 붙이기"). 지금 값은 `[]`다.
 - 채널 역할에는 정책이 없고 가드레일은 `CloudWatchReadOnlyAccess`다. 슬랙에서 AWS 명령을 실행하지 않는다.
 
 ### GuardDuty 결과 (KAN-310)
@@ -207,8 +189,8 @@ GuardDuty 결과 중 **심각도 4 이상**만 `#infra-alerts`로 온다. 심각
 Critical 9~10이다. Low는 잡음이 많아 보내지 않으므로 콘솔 GuardDuty에서만 본다.
 
 - GuardDuty는 계정 단위라 `slack_guardduty_findings_enabled = true`인 환경(prod) 하나만 규칙
-  `accentury-prod-guardduty-findings`를 만든다(slack-alerts 모듈). 두 환경을 다 켜면 같은 결과가 두 번 온다. 환경 머리
-  `[staging]`/`[prod]`가 붙지 않는다. 결과의 리소스(인스턴스, 버킷, 역할 이름)로 환경을 가린다.
+  `accentury-prod-guardduty-findings`를 만든다(slack-alerts 모듈). 환경을 더 지어 그쪽도 켜면 같은 결과가 두 번 온다. 환경 머리
+  `[prod]`가 붙지 않는다. 결과의 리소스(인스턴스, 버킷, 역할 이름)로 환경을 가린다.
 - 메시지는 입력 변환 없이 Chatbot이 GuardDuty 이벤트를 자체 형식으로 그린다. 제목 줄(`GuardDuty Finding | <리전> | Account: <계정>`)이
   콘솔 링크이고, 본문에 Finding type, 설명, First Seen과 Last Seen, Severity(`HIGH`처럼 등급 이름), Threat Count, Affected Resource가 나온다.
 - 이미 있는 결과가 다시 생기면 GuardDuty가 6시간마다 묶어서 다시 보낸다(detector 기본 `SIX_HOURS`). 같은 결과가
@@ -219,19 +201,23 @@ Critical 9~10이다. Low는 잡음이 많아 보내지 않으므로 콘솔 Guard
   버린다. 이 경보 메일(이메일 토픽)이 오면 슬랙에 오지 않은 결과가 있다는 뜻이니 GuardDuty 콘솔에서 결과를 직접 본다(90일
   보관). 슬랙 토픽으로 보내지 않는 이유는 실패한 곳이 그 토픽일 수 있어서다.
 
-### staging을 다시 지은 뒤
+### 다른 환경의 토픽 붙이기
 
-**먼저 prod tfvars의 `slack_infra_alerts_peer_envs`를 `["staging"]`으로 되돌려 prod를 apply한다.** 새 계정(2026-12, KAN-373)에는
-staging이 없어 이 값이 `[]`다. 그대로 두면 아래 `-replace`도 prod 토픽만으로 채널 설정을 다시 만들어 staging 알림이 오지 않는다.
+같은 계정에 prod 말고 다른 환경을 지으면 그 환경은 채널 설정 없이 슬랙 토픽과 규칙, 경보만 만든다. 그 토픽은 prod의
+`#infra-alerts` 채널 설정에 붙여야 슬랙으로 온다. 지금 prod tfvars의 `slack_infra_alerts_peer_envs`는 `[]`다.
 
-**staging을 부수고 다시 지으면 토픽이 새로 생겨 구독이 끊긴다.** 토픽 ARN은 이름이 같아 그대로이므로 prod plan은
-"No changes"로 나오고 그냥 apply해서는 복구되지 않는다. 값이 이미 `["staging"]`이면 prod에서 채널 설정을 다시 만든다.
+1. 그 환경을 먼저 apply해 토픽(`accentury-<env>-slack-infra-alerts`)을 만든다.
+2. prod tfvars의 `slack_infra_alerts_peer_envs`에 그 환경 이름을 넣고(`["<env>"]`) prod를 apply한다.
+3. `aws sns list-subscriptions-by-topic --topic-arn <그 환경 토픽 ARN>`에 `global.sns-api.chatbot.amazonaws.com` 구독이 있는지 본다.
+
+**그 환경을 부수고 다시 지으면 토픽이 새로 생겨 구독이 끊긴다.** 토픽 ARN은 이름 규칙이라 그대로여서 prod plan은
+"No changes"로 나오고 그냥 apply해서는 복구되지 않는다. 값이 이미 들어 있으면 prod에서 채널 설정을 다시 만든다.
 
 ```
 terraform -chdir=infra/envs/prod apply -replace='module.slack_alerts.aws_chatbot_slack_channel_configuration.infra[0]'
 ```
 
-확인은 `aws sns list-subscriptions-by-topic --topic-arn <staging 토픽 ARN>`에 `global.sns-api.chatbot.amazonaws.com` 구독이 있는지다.
+2026-12 계정 이전(KAN-373) 전에는 staging 토픽이 이렇게 붙어 있었다.
 
 ### 처음 한 번 사람이 하는 일
 
@@ -246,8 +232,8 @@ Terraform이 못 한다.
 
 ### 응시 현황 리포트의 숫자 정의
 
-`voice_report/voice_report.py`가 정의한다. 음성 버킷의 키와 `LastModified`만 본다. Lambda 역할에는
-`prod/` 접두의 `s3:ListBucket`만 있고 `GetObject`가 없다. 음성 버킷 정책은 List를 거부하지 않으므로 bootstrap은 바꾸지 않는다.
+`voice_report/voice_report.py`가 정의한다. 세션 수는 음성 버킷의 키와 `LastModified`만 보고 센다. Lambda 역할의 S3 권한은
+`prod/` 접두의 `s3:ListBucket`뿐이고 `GetObject`가 없다. 유입 구분용으로 backend 로그 그룹의 조회 권한(`logs:StartQuery`)이 따로 있다. 음성 버킷 정책은 List를 거부하지 않으므로 bootstrap은 바꾸지 않는다.
 
 | 값 | 정의 |
 | --- | --- |
@@ -256,9 +242,14 @@ Terraform이 못 한다.
 | 완주 | 서로 다른 문항(itemId) 수가 그 버전의 기록 문항 수 이상. 기본 7, `gn-2026.10.1`은 3(단어 정오 기록 전), `gn-2026.09.4`는 5 |
 | 진행 중 / 이탈 | 완주 전이고 마지막 객체가 30분(세션 TTL) 안이면 진행 중, 아니면 이탈 |
 | 완주율 | 완주 / (완주 + 이탈) |
+| 유입 | backend 로그 "세션 생성" 줄의 `platform`. 웹은 `WEB`, 앱은 `IOS`와 `ANDROID`. 로그에서 못 찾은 세션은 "확인 안 됨"이다 |
 | 구간 소속 | 세션의 첫 객체 시각. 08시 리포트는 00~08시, 00시(24시) 리포트의 "오늘"은 막 끝난 날 |
 
 `_no-audio`가 아닌 다른 밑줄 조각(`_learning` 등, 학습 기능의 음성)은 레벨테스트 세션이 아니라 세지 않는다. 학습 녹음은 이 리포트에 나오지 않는다.
+
+유입은 최근 구간과 오늘 누적에만 나온다. backend 로그 보존이 14일이라 전체 누적은 가를 수 없다. 로그 조회가 실패하면
+리포트는 그대로 가고 유입 자리에 "확인 실패"가 뜬다. 스토어 앱과 TestFlight 같은 테스트 빌드는 구분하지 못한다.
+backend의 "세션 생성" 로그 문구를 바꾸면 `voice_report.py`의 `PLATFORM_QUERY`도 함께 바꾼다.
 
 새 레벨테스트 버전이 7문항이 아니면 `voice_report.py`의 `DEFAULT_ITEMS_PER_VERSION`에 더한다. 세션 시작만 하고
 문항을 하나도 내지 않은 방문자는 S3에 흔적이 없어 세지 않는다.
@@ -269,9 +260,9 @@ Terraform이 못 한다.
 # 리포트를 지금 한 번 보내기 (prod)
 aws lambda invoke --function-name accentury-prod-voice-report /dev/stdout
 
-# 디스크 경보를 슬랙에 띄웠다 되돌리기 (이메일도 함께 간다)
-aws cloudwatch set-alarm-state --alarm-name accentury-staging-ai-disk-high --state-value ALARM --state-reason "KAN-273 실증"
-aws cloudwatch set-alarm-state --alarm-name accentury-staging-ai-disk-high --state-value OK --state-reason "KAN-273 실증"
+# 디스크 경보를 슬랙에 띄웠다 되돌리기 (이메일도 함께 간다. prod 경보라 채널에 미리 알린다)
+aws cloudwatch set-alarm-state --alarm-name accentury-prod-ai-disk-high --state-value ALARM --state-reason "알림 경로 확인"
+aws cloudwatch set-alarm-state --alarm-name accentury-prod-ai-disk-high --state-value OK --state-reason "알림 경로 확인"
 
 # 교체 알림 - ASG가 1대 고정이라(KAN-381) 희망 대수를 올려 볼 수 없다. 위 "ASG 교체"로 인스턴스를 바꾸면 종료와 시작 알림이 온다
 ```
@@ -328,5 +319,6 @@ CloudWatch 표준 경보는 개당 월 0.10달러, 지표 math 경보는 지표 
 합산 월 5달러 안팎이라 상시 켜 둔다. 그 뒤 더해진 경보(관측성 6종. KAN-201의 `ai-alb-no-healthy-host`는 KAN-381에서 없앴다)와 지표의 몫은 [observability.md](./observability.md)의 비용을 본다.
 
 슬랙 알림의 EventBridge 규칙과 Scheduler, Lambda(리포트 하루 9회 + 스케일 이벤트마다 1회, 수 초), SNS는 모두 무료 한도 안이다.
+리포트의 유입 조회(Logs Insights)는 읽은 양만큼 과금된다. 하루 9회, 한 번에 0.1MB 안팎(2026-12-26)이라 월 0.01달러 미만이다.
 GuardDuty 결과 규칙(KAN-310)도 AWS 서비스가 기본 버스에 내는 이벤트라 EventBridge 요금이 없다. 전달 실패 경보는 prod에
 1개라 월 0.10달러다.

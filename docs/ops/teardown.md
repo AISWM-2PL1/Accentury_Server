@@ -1,16 +1,17 @@
 # 구축, 재구축, 철거
 
-환경 스택(bootstrap, staging, prod)을 처음 짓고, 다시 짓고, 철거하는 절차와 staging을 비용 때문에 잠시 끄고 켜는 절차다.
+bootstrap과 환경 스택을 처음 짓고, 다시 짓고, 철거하는 절차다. 환경 스택은 prod 하나다. staging은 2026-12-12 계정 이전 때
+다시 짓지 않기로 했고(KAN-372) 코드는 KAN-379에서 지웠다. 다시 필요하면 아래 "staging 되살리기"를 따른다.
 
 관련 코드:
 
 - `../../infra/bootstrap/` (state 버킷, ECR, OIDC 공급자, 서비스 연결 역할, 음성 버킷 `voice.tf`, CloudTrail과 GuardDuty `audit.tf`)
-- `../../infra/envs/staging/`, `../../infra/envs/prod/` (`main.tf`, `terraform.tfvars`, `backend.tf`, `outputs.tf`)
+- `../../infra/envs/prod/` (`main.tf`, `terraform.tfvars`, `backend.tf`, `outputs.tf`)
 - `../../infra/modules/` (network, data, edge, fargate, ai-host, config, deploy, monitoring, slack-alerts, waf, ai-ami)
 - `../../.github/workflows/deploy.yml` (Image Deploy, `DEPLOY_PAUSED`, verified 태그)
 - `../../scripts/push-images.sh`, `../../scripts/publish-share-assets.sh`, `../../scripts/publish-well-known.sh`, `../../scripts/publish-privacy.sh`
 
-실증 기록은 [docs/wiki/infra-history.md](../wiki/infra-history.md)의 KAN-140, KAN-165, KAN-36, KAN-201, staging 수동 끄기 항목에 있다.
+실증 기록은 [docs/wiki/infra-history.md](../wiki/infra-history.md)의 KAN-140, KAN-165, KAN-36, KAN-201 항목에 있다.
 
 ## 사전 요건
 
@@ -28,7 +29,7 @@
   aws acm add-tags-to-certificate --region ap-northeast-2 --certificate-arn <arn> --tags Key=accentury-role,Value=wildcard
   ```
 
-- ECR 이미지 (KAN-120): backend Fargate 태스크는 ARM64(Graviton, KAN-381)이고 ai 호스트(c7i.large)는 x86_64다. 그래서
+- ECR 이미지 (KAN-120): backend Fargate 태스크는 ARM64(Graviton, KAN-381)이고 ai 호스트(t3.small)는 x86_64다. 그래서
   backend 이미지는 linux/amd64와 linux/arm64를 함께 담은 멀티 아키텍처 이미지이고 ai 이미지는 linux/amd64 하나다
   (`scripts/push-images.sh`의 `BACKEND_PLATFORMS`와 `PLATFORM`). 태스크나 호스트의 아키텍처가 이미지에 없으면 exec format error로
   바로 죽고, backend는 회로 차단기가 되돌린다 ([deploy.md "이미지 배포 파이프라인과 롤백"](deploy.md#이미지-배포-파이프라인과-롤백-kan-128)).
@@ -36,7 +37,8 @@
   한다. 이 리포지토리만 CI가 아니라 모델 담당이 직접 push한다 ([deploy.md "실모델 베이스 이미지 push"](deploy.md#실모델-베이스-이미지-push-kan-173), KAN-173).
 - 첫 apply 전에 SSM `/accentury/{env}/IMAGE_TAG`가 있어야 한다 (KAN-165). fargate 모듈이 이 값을 태스크 정의 image에 읽으므로
   없으면 plan이 ParameterNotFound로 멈춘다. 이 파라미터는 Terraform 소유가 아니라 destroy 뒤에도 남는다. 새로 짓는
-  환경(prod 최초 구축 KAN-171 같은 경우)은 staging에서 verified된 SHA를 먼저 넣는다.
+  환경에는 Dev 푸시의 러너 검증을 통과해 ECR에 `verified-<sha>` 태그가 붙은 SHA를 먼저 넣는다
+  ([deploy.md "러너 검증과 verified 표시"](deploy.md#러너-검증과-verified-표시-kan-376)).
 
   ```
   aws ssm put-parameter --name /accentury/prod/IMAGE_TAG --type String --value <verified SHA>
@@ -53,6 +55,14 @@
   [`waf-edge.md`](waf-edge.md)의 적용 순서를 따른다.
 - 살아 있는 스택에서 보안 그룹 `description`을 바꾸지 않는다. 교체 강제 속성이고 이름이 고정이라 SG 교체가 RDS와 ASG 부착
   때문에 실패한다. alb, rds, ai SG description에 남은 "ec2-sg" 문구는 스택을 처음부터 지을 때 고친다.
+- 변경을 미리 시험해 볼 환경이 없다. 이미지는 Dev 푸시의 러너 검증이 대신한다
+  ([deploy.md "러너 검증과 verified 표시"](deploy.md#러너-검증과-verified-표시-kan-376)). 인프라 변경은 plan을 끝까지 읽은 뒤
+  사용자가 적은 시간에 prod에 apply하고, 큰 변경은 단계마다 볼 것과 되돌리는 기준을 먼저 적어 둔다
+  ([ai-host.md "내부 ALB에서 옮기는 순서"](ai-host.md#내부-alb에서-옮기는-순서-kan-381-한-번만)가 예다). WAF 규칙은 prod에서
+  규칙별 변수(예: `waf_ip_reputation_enforce`)로 Count 관찰한 뒤 Block으로 바꾸고(prod에서 `waf_enforce`를 내리면 이미 Block인 규칙까지 풀린다,
+  [waf-edge.md "Count 관찰 후 Block 전환"](waf-edge.md#count-관찰-후-block-전환)), AI 호스트 AMI는 prod의 instance refresh로
+  바꾼다. 새 인스턴스를 먼저 띄우고, 그 인스턴스가 시작 수명 주기 훅 `ai-ready`를 완료해 InService가 될 때까지 옛 인스턴스가
+  서비스한다 ([ai-host.md "AMI 갱신과 무중단 교체"](ai-host.md#ami-갱신과-무중단-교체-kan-246)).
 
 ## 구축 절차
 
@@ -99,20 +109,15 @@ terraform import 'aws_ecr_repository.this["accentury/ai-model"]' accentury/ai-mo
 terraform import aws_s3_bucket.tfstate accentury-tfstate-<account_id>
 ```
 
-### 1. staging 먼저
-
-새 계정(2026-12, KAN-373)에는 staging이 없다. `infra/envs/staging`은 옛 계정(325771561913)에 묶여 있어 새 계정 자격 증명으로는
-plan부터 멈추고(`providers.tf`의 `allowed_account_ids`), 디렉터리는 KAN-379에서 지운다. 아래는 옛 계정에서 staging을 지을 때의 절차다.
+### 1. prod
 
 ```
-cd infra/envs/staging
+aws ssm put-parameter --name /accentury/prod/IMAGE_TAG --type String --value <verified SHA>   # 사전 요건
+cd infra/envs/prod
 terraform init
 terraform plan
 terraform apply
 ```
-
-staging을 검증한 뒤에 같은 모듈로 prod를 짓는다. 순서를 강제하는 이유는 staging에서 모듈 결함을 다 털어내야 prod apply가
-한 번에 서기 때문이다.
 
 첫 apply 후 확인:
 
@@ -143,7 +148,7 @@ staging을 검증한 뒤에 같은 모듈로 prod를 짓는다. 순서를 강제
     --query 'LifecycleHooks[].[LifecycleHookName,HeartbeatTimeout,DefaultResult]' --output table
   ```
 
-- 음성 전용 S3 (KAN-201, KAN-269, 두 환경): 버킷은 bootstrap이 만든다. **bootstrap apply가 이 apply보다 먼저다.** 여기서는
+- 음성 전용 S3 (KAN-201, KAN-269): 버킷은 bootstrap이 만든다. **bootstrap apply가 이 apply보다 먼저다.** 여기서는
   버킷이 있고 퍼블릭 액세스가 차단됐는지, 두 파라미터가 생겼는지 본다. **이 apply가 backend 코드 배포보다 먼저다.** 태스크
   정의 secrets에 `ACCENTURY_TRAINING_BUCKET`과 `ACCENTURY_TRAINING_KEYPREFIX`가 늘어 apply가 태스크 정의를 새 리비전으로 갈고,
   그 파라미터가 없으면 파이프라인의 리비전 등록이 실패한다 (KAN-132 교훈, [secrets-ssm.md "음성 전용 S3"](secrets-ssm.md#음성-전용-s3-kan-269)).
@@ -151,20 +156,10 @@ staging을 검증한 뒤에 같은 모듈로 prod를 짓는다. 순서를 강제
   ```
   aws s3api get-public-access-block --bucket "$(terraform output -raw training_bucket)"
   aws s3api get-bucket-versioning --bucket "$(terraform output -raw training_bucket)"      # Status = Enabled
-  aws ssm get-parameters-by-path --path /accentury/staging --query "Parameters[?contains(Name, 'TRAINING')].[Name,Value]" --output table
+  aws ssm get-parameters-by-path --path /accentury/prod --query "Parameters[?contains(Name, 'TRAINING')].[Name,Value]" --output table
   ```
 
-### 2. prod
-
-```
-aws ssm put-parameter --name /accentury/prod/IMAGE_TAG --type String --value <verified SHA>   # 사전 요건
-cd infra/envs/prod
-terraform init
-terraform plan   # staging과 diff가 tfvars 차이뿐인지 눈으로 확인
-terraform apply
-```
-
-### 3. apply 뒤 남는 수동 단계
+### 2. apply 뒤 남는 수동 단계
 
 새로 짓거나 다시 지은 환경마다 아래를 한다. Terraform이 만들지 않는 것들이라 apply만으로는 생기지 않는다.
 
@@ -172,14 +167,16 @@ terraform apply
    네이버 Client Secret, 애플 p8 개인 키, Gemini API 키)을 자리 표시 값으로 만든다. 그 값인 동안 해당 기능만 꺼지거나 401,
    503이다. 넣는 명령과 재기동 순서는 [secrets-ssm.md "재구축 뒤 넣는 시크릿 5종"](secrets-ssm.md#재구축-뒤-넣는-시크릿-5종)에 있다.
 2. 이미지 태그 반영: backend 태스크는 apply 시점의 SSM `IMAGE_TAG`로 이미 떠 있다. ai 호스트는 같은 태그를 읽어 첫 부팅에
-   기동한다. 다른 SHA를 반영하려면 Actions "Image Deploy"를 해당 환경으로 수동 실행한다. SSM 갱신, ai 호스트 reload, backend
-   리비전 배포를 한 번에 한다 ([deploy.md "이미지 배포 파이프라인과 롤백"](deploy.md#이미지-배포-파이프라인과-롤백-kan-128)).
-3. GitHub environment 변수 5개를 apply 출력으로 채운다 ([github.md "environment 변수"](github.md#environment-변수)). Server에는
-   `AWS_DEPLOY_ROLE_ARN`(출력 `github_deploy_role_arn`)과 `APP_DOMAIN`, App에는 `AWS_WEB_DEPLOY_ROLE_ARN`(출력
-   `github_web_deploy_role_arn`), `WEB_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`다 (KAN-306). 역할 변수는 레포마다 이름이 다르지만
+   기동한다. 다른 SHA를 반영하려면 Actions "Image Deploy"를 Release 브랜치에서 environment `prod`로, `image_tag`에 verified
+   SHA를 넣어 수동 실행한다. SSM 갱신, ai 호스트 reload, backend 리비전 배포를 한 번에 한다
+   ([deploy.md "이미지 배포 파이프라인과 롤백"](deploy.md#이미지-배포-파이프라인과-롤백-kan-128)).
+3. GitHub environment 변수 6개를 apply 출력으로 채운다 ([github.md "environment 변수"](github.md#environment-변수)). Server의
+   prod environment에는 `AWS_DEPLOY_ROLE_ARN`(출력 `github_deploy_role_arn`)과 `APP_DOMAIN`, build environment에는
+   `AWS_BUILD_ROLE_ARN`(출력 `github_build_role_arn`, KAN-376), App의 prod environment에는 `AWS_WEB_DEPLOY_ROLE_ARN`(출력
+   `github_web_deploy_role_arn`), `WEB_BUCKET`, `CLOUDFRONT_DISTRIBUTION_ID`다 (KAN-306). 역할 변수는 역할마다 이름이 다르지만
    맞는 변수에 다른 출력의 ARN을 넣는 값 혼동은 막지 못하고, 그때는 Not authorized로 실패한다 (github.md "environment 변수"의
    확인 순서). 비어 있으면 Server `deploy.yml`의 deploy job과 App `web-deploy.yml`은 "environment 변수 확인" 스텝이 이름을 찍고
-   실패하고, Server `deploy.yml`의 build job(2단계의 Image Deploy가 먼저 거친다)과 `e2e-smoke.yml`은 자격 증명 오류로 실패한다. 그 뒤 웹 번들은
+   실패하고, Server `deploy.yml`의 build job, verify job과 `e2e-smoke.yml`은 자격 증명 오류로 실패한다. 그 뒤 웹 번들은
    Accentury_App 레포의 Web Deploy 워크플로가 올린다 (KAN-127).
 4. **등급 공유 이미지 5장을 올린다** (KAN-132). `scripts/publish-share-assets.sh <env>`를 환경마다 한 번 돌린다. backend는 SSM
    `ACCENTURY_RESULT_ASSETBASEURL`(= `https://<도메인>/share`)에 등급 code를 붙여 `/result`의 `share.imageUrl`을 만들므로, 버킷에
@@ -192,134 +189,53 @@ terraform apply
    메일이 나가지 않는다. 확인 명령은 [alarms.md "수신 주소와 구독 확인"](alarms.md#수신-주소와-구독-확인)에 있다.
 7. **App Link 검증 파일을 올린다** (KAN-32). `scripts/publish-well-known.sh <env>`를 환경마다 한 번 돌린다. 버킷 안의 객체
    2개라 apply만으로는 생기지 않는다. 서명 키나 애플 팀 ID가 바뀌면 다시 돌린다 (`infra/well-known/README.md`).
-8. staging을 다시 지었으면 **prod에서 슬랙 `#infra-alerts` 채널 설정에 staging 토픽을 다시 붙인다** (KAN-273, [alarms.md "staging을 다시 지은 뒤"](alarms.md#staging을-다시-지은-뒤)).
-   새 계정의 prod tfvars는 `slack_infra_alerts_peer_envs = []`라 채널 설정에 staging 토픽이 없다. 먼저 그 값을 `["staging"]`으로
-   되돌려 prod를 apply하고, 아래 확인 명령으로 구독을 본다. 구독이 없으면 채널 설정을 `-replace`로 다시 만든다. 값이 이미
-   `["staging"]`인데 staging만 부수고 다시 지은 경우가 그렇다. 토픽 ARN은 이름이 같아 prod plan이 "No changes"로 나오기 때문이다.
+8. 철거 때 `DEPLOY_PAUSED`를 걸어 뒀으면 두 레포에서 지운다 (아래 철거 절).
+
+## staging 되살리기
+
+2026-10-14부터 계정 이전 전까지 staging은 쓰지 않는 동안 수동으로 꺼 두었다. 그 실측은
+[infra-history.md](../wiki/infra-history.md#2026-10-14-staging-수동-정지-운영-시작)에 있고, 끄고 켜던 명령은
+`git show e8a36da:docs/ops/teardown.md`의 "staging 끄기와 켜기" 절에 있다. 그 명령은 KAN-381 전 구성(backend 오토스케일링,
+AI 대상 그룹) 기준이라 그대로는 맞지 않는다. staging이 다시 필요해지면 아래 순서로 되살린다.
+
+1. staging 코드가 남아 있던 마지막 Dev 커밋(e8a36da)에서 두 디렉터리를 되살린다.
 
    ```
-   aws sns list-subscriptions-by-topic --topic-arn <staging 토픽 ARN>   # global.sns-api.chatbot.amazonaws.com 구독이 있어야 한다
-   terraform -chdir=infra/envs/prod apply -replace='module.slack_alerts.aws_chatbot_slack_channel_configuration.infra[0]'   # 구독이 없을 때만
+   git checkout e8a36da -- infra/envs/staging infra/well-known/staging
    ```
 
-9. 철거 때 `DEPLOY_PAUSED`를 걸어 뒀으면 두 레포에서 지운다 (아래 철거 절).
+2. 옛 계정 값과 그 뒤 바뀐 것을 고친다.
 
-## staging 끄기와 켜기
+   | 파일 | 고칠 것 |
+   | --- | --- |
+   | `infra/envs/staging/providers.tf` | provider 세 개의 `allowed_account_ids`가 옛 계정 `325771561913`이다. 새 계정 `668774618333`으로 바꾼다 |
+   | `infra/envs/staging/backend.tf` | 옛 state 버킷 `accentury-tfstate-325771561913`은 옛 계정과 함께 없어졌다. `accentury-tfstate-668774618333`으로 바꾸고 key `envs/staging/terraform.tfstate`는 그대로 둔다 |
+   | `infra/envs/staging/terraform.tfvars` | `domain`을 정한다(되살린 파일에는 옛 staging 도메인이 들어 있다). `ci_image_push = true`는 옛 승격 모델의 값이라 false로 바꾸고 `github_build_environment`는 넣지 않는다. 이미지는 prod 스택의 빌드 역할이 만든다(KAN-376). 나머지는 prod tfvars와 diff해 맞춘다 |
+   | `infra/envs/staging/main.tf`, `variables.tf`, `outputs.tf` | e8a36da 시점에도 staging 파일은 prod보다 뒤처져 있었다(빌드 역할 배선 `github_build_environment`와 출력 `github_build_role_arn`이 없고, 번역 기록 읽기 주체가 옛 계정 사용자다). 지금 prod 것과 diff해 맞춘다 |
+   | `infra/modules/network/variables.tf` | `env` 검증이 prod만 받는다(`contains(["prod"], var.env)`). 목록에 "staging"을 다시 넣는다 |
+   | `scripts/publish-share-assets.sh`, `scripts/publish-privacy.sh`, `scripts/publish-well-known.sh` | 환경 `case`가 prod만 받는다. staging 도메인 줄을 다시 넣는다 |
+   | `infra/modules/edge/spa-rewrite.test.mjs` | 검증 파일을 보는 환경 목록 `ENVS`가 prod뿐이다. "staging"을 더해야 되살린 검증 파일을 테스트가 본다 |
+   | `.github/workflows/e2e-smoke.yml` | 수동 실행 선택지 `options`가 `[prod]`뿐이다. 원격 스모크를 staging에도 돌리려면 더한다 |
 
-> KAN-381(2026-12) 뒤에는 이 절이 맞지 않는다. backend 오토스케일링(아래 확장 대상 `register-scalable-target`)과 AI ASG의 최대 3, AI 대상 그룹(`accentury-staging-ai-tg`)이 없어졌다 - 그대로 따라 하면 Terraform이 모르는 오토스케일링 대상이 생긴다. 새 계정에는 staging이 없고, 이 절의 정리는 KAN-379(staging 코드 정리)에서 한다.
+3. SSM `/accentury/staging/IMAGE_TAG`에 verified SHA를 먼저 넣고(위 "사전 요건") plan을 끝까지 읽은 뒤 apply한다. 나머지
+   파라미터는 config 모듈이 `/accentury/prod`와 같은 이름으로 `/accentury/staging` 아래에 만든다.
+4. 위 "apply 뒤 남는 수동 단계"의 1번(외부 시크릿 5종)과 4번에서 7번까지를 staging으로 밟는다. 2번과 3번은 아래 5번처럼
+   파이프라인을 둘 때만 한다. 슬랙 `#infra-alerts`로 알림을 받으려면 prod 채널 설정에 staging 토픽을 붙인다
+   ([alarms.md "다른 환경의 토픽 붙이기"](alarms.md#다른-환경의-토픽-붙이기)).
+5. 배포 파이프라인으로 반영하려면 Server 레포에 GitHub `staging` environment(branch policy, 변수)를 다시 만들고 `deploy.yml`에
+   그 갈래를 더한다. 지금 `deploy.yml`의 수동 실행 대상은 `build`와 `prod`뿐이다. 웹 번들도 App 레포가 staging environment를
+   지운 뒤(KAN-378) Release에서 prod로만 배포하므로 App 레포에도 같은 일이 필요하다. 파이프라인 없이 손으로만 쓸 때는 둘 다
+   만들지 않는다.
 
-2026-10-14부터 staging은 쓰지 않는 동안 **destroy가 아니라 수동 정지**로 비용을 줄인다. destroy는 RDS를 스냅샷 없이
-지우고(staging tfvars `db_skip_final_snapshot = true`), 손으로 넣은 SSM 시크릿도 자리 표시 값으로 되돌리기 때문이다. 정지는
-Terraform 밖에서 AWS CLI로 하고, 예약 자동화는 두지 않는다. 결정 경위는 docs/wiki/infra-decisions.md에 있다.
-
-원래 값(켜진 상태):
-
-| 대상 | 이름 | 값 |
-| --- | --- | --- |
-| ECS backend 확장 대상 | `service/accentury-staging/backend` (클러스터 `accentury-staging`, 서비스 `backend`) | min 1 / max 3, desired 1 |
-| AI ASG | `accentury-staging-ai` | min 1 / max 3 / desired 1 |
-| RDS | `accentury-staging` | available |
-| 경보 | 이름이 `accentury-staging-`로 시작하는 18개 (monitoring 모듈 16개 + ai-host `scale-out`, `scale-in` 2개) | 액션 켜짐 |
-
-backend 목표 추적 경보 2개(`TargetTracking-...`)는 이 prefix에 걸리지 않는다. 확장 대상의 min을 0으로 내리면 함께 잠잠해진다.
-
-### 끄기
-
-먼저 다른 세션이 staging에서 실증 중이 아닌지, Image Deploy가 돌고 있지 않은지 확인한다.
-
-```
-REGION=ap-northeast-2
-
-# 1. 경보 액션을 끈다 (zsh는 변수 단어 분리를 하지 않으므로 xargs로 넘긴다)
-aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix accentury-staging- \
-  --query 'MetricAlarms[].AlarmName' --output text | tr '\t' '\n' \
-  | xargs aws cloudwatch disable-alarm-actions --region "$REGION" --alarm-names
-
-# 2. backend를 0으로 (확장 대상 min을 먼저 0으로 내려야 오토스케일링이 1로 되돌리지 않는다)
-aws application-autoscaling register-scalable-target --region "$REGION" --service-namespace ecs \
-  --scalable-dimension ecs:service:DesiredCount --resource-id service/accentury-staging/backend \
-  --min-capacity 0 --max-capacity 3
-aws ecs update-service --region "$REGION" --cluster accentury-staging --service backend --desired-count 0
-
-# 3. AI 호스트를 0대로
-aws autoscaling update-auto-scaling-group --region "$REGION" --auto-scaling-group-name accentury-staging-ai \
-  --min-size 0 --desired-capacity 0
-
-# 4. RDS 정지
-aws rds stop-db-instance --region "$REGION" --db-instance-identifier accentury-staging
-```
-
-확인: 경보 18개의 `ActionsEnabled`가 전부 false, ECS running 0 / desired 0, ASG 인스턴스 0대, RDS `stopped`. RDS 정지가 시간의
-대부분을 차지해 전체 약 8분 30초 걸린다.
-
-```
-aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix accentury-staging- \
-  --query 'MetricAlarms[].[AlarmName,ActionsEnabled]' --output table
-aws ecs describe-services --region "$REGION" --cluster accentury-staging --services backend \
-  --query 'services[0].[runningCount,desiredCount]' --output text
-aws autoscaling describe-auto-scaling-groups --region "$REGION" --auto-scaling-group-names accentury-staging-ai \
-  --query 'AutoScalingGroups[0].[MinSize,DesiredCapacity,length(Instances)]' --output text
-aws rds describe-db-instances --region "$REGION" --db-instance-identifier accentury-staging \
-  --query 'DBInstances[0].DBInstanceStatus' --output text
-```
-
-### 켜기
-
-순서는 **RDS -> AI -> ECS -> 경보**다. AI는 DB를 쓰지 않으므로 RDS 시작 명령 직후 함께 켜도 된다. 경보는 backend가 대상
-그룹에서 healthy가 된 뒤에 켠다. 먼저 켜면 기동 중의 no-healthy-target이 알림을 보낸다.
-
-```
-REGION=ap-northeast-2
-
-# 1. RDS 시작
-aws rds start-db-instance --region "$REGION" --db-instance-identifier accentury-staging
-
-# 2. AI 호스트 1대
-aws autoscaling update-auto-scaling-group --region "$REGION" --auto-scaling-group-name accentury-staging-ai \
-  --min-size 1 --desired-capacity 1
-
-# 3. RDS가 available이 된 뒤 backend 1개
-aws rds wait db-instance-available --region "$REGION" --db-instance-identifier accentury-staging
-aws application-autoscaling register-scalable-target --region "$REGION" --service-namespace ecs \
-  --scalable-dimension ecs:service:DesiredCount --resource-id service/accentury-staging/backend \
-  --min-capacity 1 --max-capacity 3
-aws ecs update-service --region "$REGION" --cluster accentury-staging --service backend --desired-count 1
-aws ecs wait services-stable --region "$REGION" --cluster accentury-staging --services backend
-
-# 4. backend 대상이 healthy인지 본다. services-stable 뒤에도 Spring 기동으로 1분 30초쯤 unhealthy다
-aws elbv2 describe-target-health --region "$REGION" --target-group-arn "$(aws elbv2 describe-target-groups \
-  --region "$REGION" --names accentury-staging-backend --query 'TargetGroups[0].TargetGroupArn' --output text)" \
-  --query 'TargetHealthDescriptions[].TargetHealth.State' --output text
-
-# 5. 경보 액션을 켠다
-aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix accentury-staging- \
-  --query 'MetricAlarms[].AlarmName' --output text | tr '\t' '\n' \
-  | xargs aws cloudwatch enable-alarm-actions --region "$REGION" --alarm-names
-```
-
-대기 루프를 쓸 때는 상태 문자열을 정확히 비교한다. `grep -q healthy`는 `unhealthy`에도 걸린다. 조회 키는
-`TargetHealthDescriptions[].TargetHealth.State`다 (`TargetHealth[]`로 쓰면 항상 None이다). AI 대상 그룹은
-`accentury-staging-ai-tg`다. 전체 약 7~8분 걸린다 (RDS 약 5분 + backend 정상까지 약 3분). no-healthy-target 경보는 healthy 뒤
-3분쯤 늦게 OK로 돌아와 OK 알림 1건이 간다.
-
-### 꺼 둔 동안의 성질
-
-- **Dev 병합은 prod로 못 나간다.** 꺼진 동안 Dev 병합의 Image Deploy는 staging 반영에서 실패해 그 SHA에 `verified-<sha>` 태그가
-  붙지 않는다. Release 승격은 verified 이미지를 찾으므로 그 커밋은 prod로 나가지 못한다. 켠 뒤 최신 Dev SHA로 Image Deploy를
-  다시 실행해 verified를 받는다. 끄는 데 `DEPLOY_PAUSED`를 쓰지 않는다. 그것은 배포를 건너뛰게 할 뿐 verified를 주지 않는다.
-- Accentury_App의 Web Deploy는 정지의 영향을 받지 않는다 (CloudFront와 웹 버킷은 그대로다).
-- RDS는 정지 7일째 AWS가 자동으로 시작한다. 오래 꺼 둘 때는 다시 정지한다.
-- 꺼 둔 동안 staging `terraform apply`를 하면 AI ASG의 min과 ECS 확장 대상 min이 코드 값(1)으로 돌아온다. apply 뒤 다시 끄거나,
-  켜는 김에 apply한다.
-- RDS 운영자 접속 통로([rds-flyway.md](rds-flyway.md))는 AI 호스트를 경유하므로 staging이 켜져 있어야 쓸 수 있다.
+음성은 같은 음성 전용 버킷의 `staging/` 접두사 아래에 쌓인다. 그 접두사에는 2026-12 계정 이전 때 옛 계정에서 옮긴 객체가 이미
+있다. 지우지 않는다.
 
 ## 철거 (teardown)
 
 환경 스택은 `terraform destroy`로 제거한다. 호스팅 영역과 인증서는 data 참조라 삭제 대상에 포함되지 않는다 (KAN-140 AC).
-staging을 비용 때문에 잠시 멈추는 것이 목적이면 destroy가 아니라 위 "staging 끄기"를 쓴다.
 
 ```
-cd infra/envs/staging   # 또는 prod
+cd infra/envs/prod
 terraform destroy
 ```
 
@@ -332,23 +248,24 @@ destroy 전에:
   `terraform state rm`으로 state에서 먼저 뺀 뒤 destroy한다. 버킷과 객체는 그대로 남는다.
 - prod는 RDS 삭제 보호가 켜져 있다. 먼저 `terraform.tfvars`에서 `db_deletion_protection = false`로 바꿔 apply한 뒤 destroy한다.
   최종 스냅샷(`accentury-prod-final-<suffix>`)이 남는다. 접미사는 스택마다 다른 고정 난수라 재구축 후 다시 destroy해도 이름이
-  충돌하지 않고, 남은 스냅샷은 필요 없어지면 콘솔에서 직접 지운다. staging은 `db_skip_final_snapshot = true`라 스냅샷 없이
-  지워진다.
-- prod를 철거하면 prod가 소유한 슬랙 Chatbot 채널 설정(`#infra-alerts`, `#daily-user`)도 함께 지워져 staging 토픽의 슬랙
-  구독까지 끊긴다 (채널당 계정에 설정이 하나뿐이라 prod가 두 환경 몫을 갖는다).
+  충돌하지 않고, 남은 스냅샷은 필요 없어지면 콘솔에서 직접 지운다.
+- prod를 철거하면 prod가 소유한 슬랙 Chatbot 채널 설정(`#infra-alerts`, `#daily-user`)도 함께 지워진다 (채널당 계정에 설정이
+  하나뿐이라 prod가 갖는다).
   GuardDuty 결과 알림(KAN-310)도 규칙이 prod에 있어 함께 지워진다. prod를 다시 지으면 다시 생긴다.
 - **destroy 직후 그 환경의 GitHub environment 변수 `DEPLOY_PAUSED`를 `true`로 둔다. 두 레포 모두다.** 환경이 없는데 병합이
   일어나면 배포 워크플로가 역할 부재로 `AssumeRoleWithWebIdentity` 거부라는 헷갈리는 메시지로 실패한다 (2026-08-27 실제 발생).
-  이 레포(Accentury_Server)에서는 Image Deploy(`deploy.yml`)가, Accentury_App에서는 Web Deploy가 이 변수를 본다. 변수가
-  `true`면 워크플로는 배포를 건너뛰고 요약에 "환경 철거 중"을 남긴다. 재구축과 변수 4개 갱신 뒤 지운다.
+  이 레포(Accentury_Server)에서는 Image Deploy(`deploy.yml`)의 deploy job이, Accentury_App에서는 Web Deploy가 이 변수를 본다.
+  변수가 `true`면 워크플로는 배포를 건너뛰고 요약에 "환경 철거 중"을 남긴다. 재구축과 "apply 뒤 남는 수동 단계" 3번의 변수
+  갱신 뒤 지운다. 빌드 역할(`accentury-prod-github-build`)도 prod 스택에 있어 함께 지워지므로, 그동안 Dev 푸시의 build job도
+  같은 메시지로 실패한다. build job은 이 변수를 보지 않는다.
 
   ```
   # destroy 직후
-  gh variable set DEPLOY_PAUSED -e staging --body true -R AISWM-2PL1/Accentury_Server
-  gh variable set DEPLOY_PAUSED -e staging --body true -R AISWM-2PL1/Accentury_App
-  # apply와 변수 4개 갱신 뒤
-  gh variable delete DEPLOY_PAUSED -e staging -R AISWM-2PL1/Accentury_Server
-  gh variable delete DEPLOY_PAUSED -e staging -R AISWM-2PL1/Accentury_App
+  gh variable set DEPLOY_PAUSED -e prod --body true -R AISWM-2PL1/Accentury_Server
+  gh variable set DEPLOY_PAUSED -e prod --body true -R AISWM-2PL1/Accentury_App
+  # apply와 변수 갱신 뒤
+  gh variable delete DEPLOY_PAUSED -e prod -R AISWM-2PL1/Accentury_Server
+  gh variable delete DEPLOY_PAUSED -e prod -R AISWM-2PL1/Accentury_App
   ```
 
 destroy가 지우는 것과 남기는 것:
@@ -367,9 +284,8 @@ destroy가 지우는 것과 남기는 것:
 | SSM `/accentury/{env}/IMAGE_TAG` | Terraform이 만들지 않아 남는다. 다음 재구축 때 backend 태스크와 ai 호스트가 그 SHA로 뜬다. 재구축 plan이 이 값을 요구하므로(사전 요건) 지우지 않는 편이 맞다 |
 | Terraform 소유 SSM 시크릿 | 지워진다. 재구축하면 자리 표시 값으로 다시 생기므로 위 "apply 뒤 남는 수동 단계" 1번을 다시 한다 |
 | 음성 전용 버킷 `accentury-voice-<account_id>` (KAN-269) | bootstrap 소유라 환경 destroy로 지워지지 않는다. bootstrap에서도 `prevent_destroy`이고 `force_destroy`가 없다. 음성은 Terraform으로 지우지 않는다 |
-| 옛 학습 버킷 `accentury-staging-training-<account_id>` (KAN-201) | `removed` 블록으로 Terraform 관리에서 빠져 그대로 남는다. 사람만 정리한다 |
 | prod 번역 기록 버킷 `accentury-translator-prompt-<account_id>` | 지우지 않는다 (위 destroy 전에 참고) |
-| bootstrap state 버킷 | `prevent_destroy`로 보호된다. 두 환경 state가 전부 필요 없어진 것이 확실할 때만 코드에서 보호를 풀고 지운다 |
+| bootstrap state 버킷 | `prevent_destroy`로 보호된다. 버킷 안의 state가 전부 필요 없어진 것이 확실할 때만 코드에서 보호를 풀고 지운다 |
 
 잔존 확인은 `terraform state list`에 더해 아래로 본다 (SCP가 `tag:GetResources`를 막는다).
 

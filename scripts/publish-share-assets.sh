@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # 등급 공유 이미지 5장을 환경의 웹 버킷에 올린다 (KAN-132).
 #
-#   scripts/publish-share-assets.sh staging
 #   scripts/publish-share-assets.sh prod
 #
 # ── 무엇을 어디에 ────────────────────────────────────────────────────────────
@@ -40,7 +39,7 @@ trap on_error ERR
 
 usage() {
   cat <<'USAGE'
-사용법: scripts/publish-share-assets.sh <staging|prod>
+사용법: scripts/publish-share-assets.sh prod
 
   infra/share-assets/<tier>.png 5장을 그 환경의 웹 S3 버킷 share/ 아래에 올리고,
   CloudFront를 무효화한 뒤 도메인으로 실제 응답(200, image/png, 내용 일치)을 확인한다.
@@ -50,7 +49,6 @@ usage() {
   CLOUDFRONT_DISTRIBUTION_ID 무효화할 배포 ID
 
 예:
-  scripts/publish-share-assets.sh staging
   WEB_BUCKET=... CLOUDFRONT_DISTRIBUTION_ID=... scripts/publish-share-assets.sh prod
 USAGE
 }
@@ -66,10 +64,9 @@ fi
 
 ENV_NAME="$1"
 case "$ENV_NAME" in
-  staging) DOMAIN="xxa4wqi37strbf.accentury.app" ;;
   prod) DOMAIN="accentury.app" ;;
   *)
-    echo "오류: 환경은 staging 또는 prod다 (받은 값: $ENV_NAME)" >&2
+    echo "오류: 환경은 prod 하나다 (받은 값: $ENV_NAME)" >&2
     exit 2
     ;;
 esac

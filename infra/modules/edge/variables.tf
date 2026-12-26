@@ -1,11 +1,11 @@
 variable "env" {
   type        = string
-  description = "환경 이름 (staging | prod)"
+  description = "환경 이름 (prod)"
 }
 
 variable "domain" {
   type        = string
-  description = "이 환경의 도메인 (prod = accentury.app, staging = staging.accentury.app)"
+  description = "이 환경의 도메인 (prod = accentury.app)"
 }
 
 variable "vpc_id" {

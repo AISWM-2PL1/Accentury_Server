@@ -32,7 +32,7 @@
 | --- | --- |
 | monitoring 모듈이 만드는 경보 | 15개 |
 | 모듈 출력 `alarm_names` | 14개 (`translation-quota-exhausted`가 빠져 있다) |
-| `describe-alarms --alarm-name-prefix accentury-{env}-` | 15개 (prod는 slack-alerts의 `guardduty-delivery-failed`를 더해 16개) |
+| `describe-alarms --alarm-name-prefix accentury-prod-` | 16개 (slack-alerts의 `guardduty-delivery-failed`가 더해진다) |
 
 KAN-381에서 AI 내부 ALB 경보(`ai-alb-no-healthy-host`), AI ASG 확대와 축소 경보 2개, backend 목표 추적 경보 2개(`TargetTracking-`)가 ALB와 오토스케일링과 함께 없어졌다.
 
@@ -83,7 +83,7 @@ tmpfs)에서 가져온다. 컨테이너에 들어가는 것과 같은 값이라 
 ```bash
 # ai 호스트 (SSM Session Manager)
 sudo /opt/accentury/ai-health-metric.sh
-# ai health=200 -> Healthy=1, rootDisk=41%, mem=38%, tempFiles=0, tempOldestAge=0, tempScanFailures=0, stageSeries=0 (accentury/ai env=staging)
+# ai health=200 -> Healthy=1, registered=yes, rootDisk=41%, mem=38%, tempFiles=0, tempOldestAge=0, tempScanFailures=0, stageSeries=0 (accentury/ai env=prod)
 ```
 
 못 읽은 값은 숫자 대신 `미확인`으로 찍힌다 (위 숫자는 예시다).
@@ -127,7 +127,7 @@ refresh) 원인이 인스턴스와 함께 사라지지 않는다.
 | 항목 | 값 |
 | --- | --- |
 | 로그 그룹 | `/accentury/{env}/ai`. Terraform `modules/ai-host`가 만든다 |
-| 보존 | 14일. backend `/accentury/{env}/backend`와 같은 값이고 두 환경이 같다 (`log_retention_days` 기본값, tfvars로 덮지 않는다) |
+| 보존 | 14일. backend `/accentury/{env}/backend`와 같은 값이다 (`log_retention_days` 기본값, tfvars로 덮지 않는다) |
 | 스트림 | `ai/<인스턴스 ID>`. 교체 전후가 갈리므로 **교체 뒤에도 이전 인스턴스의 로그가 남는다** |
 | 드라이버 | compose `logging`의 `awslogs` + `mode: non-blocking` + `max-buffer-size: 4m` |
 | 호스트 디스크 | `docker logs`용 사본만 남는다. 상한을 `cache-max-size: 10m` x `cache-max-file: 5` = 50MB로 고정한다 (**기본값은 20MB x 5 = 100MB**라 그냥 두면 디스크를 더 쓴다) |
@@ -145,7 +145,7 @@ unhealthy 진단(`deploy.yml`의 `docker logs --tail 60`)도 그대로 쓴다.
 
 ```bash
 # 지금 이 인스턴스의 마지막 60줄
-aws logs get-log-events --region ap-northeast-2 --log-group-name /accentury/staging/ai \
+aws logs get-log-events --region ap-northeast-2 --log-group-name /accentury/prod/ai \
   --log-stream-name "ai/<인스턴스 ID>" --limit 60 --query 'events[].message' --output text | tr '\t' '\n'
 ```
 
@@ -192,10 +192,10 @@ for ip in $(cat /tmp/logs-ips); do iptables -I OUTPUT -d $ip -p tcp --dport 443 
 ## 배포 뒤 확인 절차
 
 ```bash
-ENV=staging
+ENV=prod
 REGION=ap-northeast-2
 
-# 1. 경보 18개(모듈 16 + ai-host 확장 2)가 다 있고 INSUFFICIENT_DATA를 벗어났는가
+# 1. 경보 16개(monitoring 모듈 15 + slack-alerts의 guardduty-delivery-failed 1)가 다 있고 INSUFFICIENT_DATA를 벗어났는가?
 aws cloudwatch describe-alarms --region "$REGION" --alarm-name-prefix "accentury-$ENV-" \
   --query 'MetricAlarms[].[AlarmName,StateValue]' --output table
 

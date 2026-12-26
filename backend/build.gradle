@@ -1,6 +1,6 @@
 plugins {
 	id 'java'
-	id 'org.springframework.boot' version '4.1.2'
+	id 'org.springframework.boot' version '4.2.1'
 	id 'io.spring.dependency-management' version '1.1.7'
 }
 
@@ -34,14 +34,14 @@ dependencies {
 	// 플러그인이 시크릿을 다시 받아 재접속하므로 앱은 회전을 모른다. 로컬과 테스트는 이 드라이버를
 	// 거치지 않는다 (application.yml 기본은 pgjdbc 직접). Java 17+ 빌드는 Boot가 주는 Jackson 3
 	// (tools.jackson)으로 시크릿 JSON을 읽는다 - 별도 jackson-databind 2.x가 필요 없다.
-	runtimeOnly 'software.amazon.jdbc:aws-advanced-jdbc-wrapper:4.4.0'
+	runtimeOnly 'software.amazon.jdbc:aws-advanced-jdbc-wrapper:4.8.0'
 	// wrapper의 SDK는 POM optional 의존성이라 직접 적어야 한다. 버전은 BOM 한 곳에 두어 SDK 모듈이 늘어도 서로
 	// 어긋나지 않게 한다. 판은 Micrometer CloudWatch 레지스트리가 끌어오는 판(Boot 4.1.2의 Micrometer 1.17.2는 2.46.21)
 	// 이상으로 둔다. 그보다 낮으면 sdk-core 같은 공용 모듈만 그 판으로 올라가 S3, Secrets Manager 모듈과 어긋난다
 	// (KAN-365). wrapper 4.4.0이 빌드된 2.46.10과는 같은 2.46 안의 패치 차이다. 플러그인은 동기 클라이언트만
 	// 쓰므로 비동기용 netty 클라이언트는 이미지에서 뺀다 (PR 리뷰).
-	implementation platform('software.amazon.awssdk:bom:2.46.21')
-	// staging 전용 학습 데이터 S3 (KAN-201, training 패키지). 동기 클라이언트(아래 apache-client)만 쓰므로
+	implementation platform('software.amazon.awssdk:bom:2.61.6')
+	// 음성 저장과 번역 기록 S3 (KAN-201, KAN-266, KAN-269, training과 translation 패키지). 동기 클라이언트(아래 apache-client)만 쓰므로
 	// secretsmanager와 같이 netty를 뺀다 - netty는 cloudwatch 줄이 이미 runtimeOnly로 넣는다. 버킷 설정이
 	// 없으면 클라이언트 빈 자체가 안 생긴다.
 	implementation('software.amazon.awssdk:s3') {
@@ -61,7 +61,7 @@ dependencies {
 	runtimeOnly 'software.amazon.awssdk:netty-nio-client'
 	// Access JWT(HS256) 발급과 검증, 구글과 애플 ID 토큰의 JWKS 서명 검증을 한 라이브러리로 한다 (KAN-223).
 	// Spring Security는 들이지 않는다 - 보호할 경로가 넷뿐이라 필터 체인 도입 비용이 더 크다. Boot BOM 밖이라 버전을 적는다.
-	implementation 'com.nimbusds:nimbus-jose-jwt:10.10'
+	implementation 'com.nimbusds:nimbus-jose-jwt:10.11.1'
 	annotationProcessor 'org.projectlombok:lombok'
 	testImplementation 'org.springframework.boot:spring-boot-starter-actuator-test'
 	testImplementation 'org.springframework.boot:spring-boot-starter-data-jpa-test'
@@ -72,7 +72,7 @@ dependencies {
 	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
 	testImplementation 'org.testcontainers:testcontainers-postgresql'
 	// 카카오와 네이버 사용자 조회 API를 흉내 내는 HTTP 서버 (KAN-223) - 성공, app_id 불일치, 5xx 경로를 잡는다.
-	testImplementation 'com.squareup.okhttp3:mockwebserver3:5.5.0'
+	testImplementation 'com.squareup.okhttp3:mockwebserver3:5.5.1'
 	testCompileOnly 'org.projectlombok:lombok'
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 	testAnnotationProcessor 'org.projectlombok:lombok'
@@ -84,4 +84,8 @@ tasks.named('test') {
 	// 힙을 거의 다 차지해(로컬 GC 로그 기준 Full GC 뒤에도 약 508MB) CI에서 컨텍스트 생성 중 OutOfMemoryError로 죽었다.
 	// 컨텍스트 수가 늘 때마다 다시 경계에 닿지 않도록 두 배로 둔다. GitHub 러너와 개발 장비 모두 여유가 있다.
 	maxHeapSize = '1g'
+	// 직전 릴리스 마이그레이션 경로(KAN-380, FlywayUpgradeFromReleaseTest)를 입력으로 잡는다. 없으면 이 변수만 넣고
+	// 다시 돌릴 때 test가 UP-TO-DATE로 끝나 그 테스트가 조용히 안 돈다. 디렉터리 내용이 바뀐 것까지는 보지 않으니
+	// 로컬에서 같은 경로로 다시 돌릴 때는 --rerun을 붙인다.
+	inputs.property('previousMigrations', providers.environmentVariable('ACCENTURY_PREVIOUS_MIGRATIONS').orElse(''))
 }
