@@ -3,6 +3,13 @@ name: Test
 on:
   pull_request:
 
+# 워크플로 기본 권한 (KAN-323). GITHUB_TOKEN이 저장소 기본값을 따르지 않게 줄여 둔다. paths-filter가 PR 변경 파일을
+# API로 읽어 pull-requests: read가 든다. job 레벨 permissions는 이 값을 덮어쓰므로(합치지 않는다) 더 필요한 job이
+# 생기면 자기 권한을 전부 다시 적는다.
+permissions:
+  contents: read
+  pull-requests: read
+
 # 경로 필터는 워크플로 레벨 paths가 아니라 job 레벨 if 스킵으로 처리한다.
 # 워크플로 레벨 paths는 미실행 시 required check가 Expected 상태로 남아 병합을 영구히 잠그지만,
 # if로 스킵된 job은 통과로 취급되어 Ruleset required check와 안전하게 결합된다.
@@ -14,6 +21,7 @@ jobs:
       ai: ${{ steps.filter.outputs.ai }}
       infra: ${{ steps.filter.outputs.infra }}
       stack: ${{ steps.filter.outputs.stack }}
+      terraform: ${{ steps.filter.outputs.terraform }}
     steps:
       # pull_request 이벤트에서는 checkout 없이 GitHub API로 변경 파일을 조회한다
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -32,6 +40,8 @@ jobs:
             # 복사본을 여기 둔다. 매니페스트의 android:path를 바꾸면 그 파일도 같이 고친다.
             infra:
               - 'infra/modules/edge/**'
+              # waf-regex.test.mjs가 이 모듈의 main.tf를 읽는다 - 정규식만 고치는 PR에서도 edge-test가 돌아야 한다 (KAN-323).
+              - 'infra/modules/waf/**'
               - 'infra/well-known/**'
               - 'infra/privacy/**'
               # 게시 본문을 내보내는 경로(--render)가 이 스크립트에 있고 privacy.test.mjs가 그것을 돌린다 (KAN-239, KAN-379).
@@ -42,6 +52,12 @@ jobs:
               - 'docker-compose.yml'
               - 'scripts/compose-smoke.sh'
               - 'scripts/e2e_smoke.py'
+              - '.github/workflows/test.yml'
+            # Terraform 코드 (KAN-380). fmt와 validate를 본다.
+            terraform:
+              - 'infra/bootstrap/**'
+              - 'infra/envs/**'
+              - 'infra/modules/**'
               - '.github/workflows/test.yml'
 
   backend-test:
@@ -58,14 +74,28 @@ jobs:
       # 백엔드 테스트는 Testcontainers PostgreSQL로 실행 (KAN-123) - ubuntu-latest 러너의
       # 기본 Docker를 그대로 쓴다. 스키마는 Flyway V1이 만들고 Hibernate validate가
       # 대조하므로, 이 job 통과가 곧 "마이그레이션이 실제 PostgreSQL에 적용된다"의 검증이다 (티켓 AC).
+      #
+      # 빈 DB만 보면 운영에서 처음 깨지는 경우가 남는다. prod RDS는 직전 릴리스 스키마에 데이터가 든 채로 새
+      # 마이그레이션을 받기 때문이다(예: 행이 있는 표에 기본값 없는 NOT NULL 컬럼 추가). 그래서 Release 브랜치의
+      # db/migration을 꺼내 넘기면 FlywayUpgradeFromReleaseTest가 그 스키마에 합성 행을 넣고 이 PR의 마이그레이션을
+      # 올려 본다 (KAN-380). Release가 prod에 나간 코드다.
+      - name: 직전 릴리스의 마이그레이션 꺼내기
+        run: |
+          git fetch --no-tags --depth=1 origin Release
+          mkdir -p "$RUNNER_TEMP/release-migrations"
+          git archive FETCH_HEAD backend/src/main/resources/db/migration \
+            | tar -x -C "$RUNNER_TEMP/release-migrations" --strip-components=6
+          echo "Release 마이그레이션 $(find "$RUNNER_TEMP/release-migrations" -name 'V*.sql' | wc -l)개"
       - run: ./gradlew test
         working-directory: backend
+        env:
+          ACCENTURY_PREVIOUS_MIGRATIONS: ${{ runner.temp }}/release-migrations
 
   # 루트 compose 풀스택 스모크 (KAN-376). 병합 전에 backend Dockerfile 빌드, 실제 PostgreSQL에 대한 Flyway와
   # Hibernate validate, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지의 시나리오
   # (scripts/e2e_smoke.py)를 본다. AI는 가짜 엔진(ai/Dockerfile.fake)이라 점수는 추론이 아니다. AWS 자격 증명이
-  # 필요 없어 Dependabot PR에서도 돈다. 병합 뒤에는 같은 스크립트가 ECR에 올린 backend 이미지로 한 번 더 돌고,
-  # 실모델 ai 이미지 기동과 함께 verified 태그의 조건이 된다 (deploy.yml의 verify).
+  # 필요 없어 Dependabot PR에서도 돈다. 병합 뒤에는 같은 스크립트가 ECR에 올린 backend 이미지로 amd64와 arm64에서
+  # 한 번씩 더 돌고, 실모델 ai 기동과 함께 verified 태그의 조건이 된다 (deploy.yml의 verify, verify-arm64).
   compose-smoke:
     needs: changes
     if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.ai == 'true' || needs.changes.outputs.stack == 'true'
@@ -99,6 +129,7 @@ jobs:
       - run: node --test 'infra/modules/edge/*.test.mjs'
       # WAF 경로 정규식 (KAN-299). 음성 업로드 두 경로는 매치하고 끝 세그먼트가 경로 변수인 경로는
       # 매치하지 않아야 한다 - 틀리면 업로드가 전부 403이거나 본문 검사가 빠지는데 둘 다 apply 뒤에야 드러난다.
+      # 그래서 위 infra 필터에 infra/modules/waf/**가 있다. WAF 정규식만 고친 PR에서도 이 단계가 돈다 (KAN-323).
       - run: node --test 'infra/modules/waf/*.test.mjs'
       # 개인정보처리방침 본문의 계약 테스트 (KAN-176). 같은 job에 둔 이유는 둘 다 배포해야만
       # 드러나는 정적 자산이고, 의존성 없이 몇 초면 끝나기 때문이다.
@@ -129,3 +160,30 @@ jobs:
       # 잠금 파일이 베이스 이미지의 파이썬 위에 실제로 설치되는지 확인한다. 베이스만 올라가 잠긴 휠이 없는
       # 패키지가 소스 빌드로 떨어지는 경우(Dependabot docker PR 등)를 pip-audit은 못 잡는다.
       - run: docker build -f Dockerfile.fake -t accentury-ai:fake .
+
+  # Terraform 검사 (KAN-380). infra/가 바뀐 PR에서 fmt와 validate(bootstrap, prod)를 본다. AWS 자격 증명 없이 돈다.
+  # PR마다 prod plan을 돌려 요약을 남기는 안은 넣지 않았다(2026-12-26 결정). plan에는 prod를 읽는 역할이 필요하고,
+  # refresh까지 하려면 그 역할이 SSM 시크릿을 복호화해 읽어야 하는데(aws_ssm_parameter 읽기는 WithDecryption 고정),
+  # 두 사람이 apply 전에 로컬에서 plan을 보는 지금은 얻는 것이 그 위험보다 작다. plan과 apply는 사람이 로컬에서 한다.
+  #
+  # 아직 required check로 올리지 않는다 (안정화 후 별도 결정).
+  terraform:
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          # 운영 apply에 쓰는 로컬 버전과 같게 둔다. versions.tf의 하한은 1.11이다.
+          terraform_version: 1.15.8
+          terraform_wrapper: false
+      - name: fmt
+        run: terraform fmt -check -recursive -diff infra
+      - name: validate (bootstrap, prod)
+        run: |
+          for dir in infra/bootstrap infra/envs/prod; do
+            terraform -chdir="$dir" init -backend=false -input=false -lockfile=readonly >/dev/null
+            terraform -chdir="$dir" validate -no-color
+          done

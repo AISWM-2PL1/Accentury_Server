@@ -88,6 +88,10 @@ AI 서버로 보내므로 `accentury.analysis.ai-base-url`과 `accentury.analysi
 규칙:
 
 - 적용된 마이그레이션 파일은 고치지 않는다 (checksum 검증). 스키마 변경도 정의 변경도 새 파일이다.
+- 직전 이미지로 롤백해도 기동하게 쓴다. 컬럼 추가는 NULL 허용이나 기본값으로, 삭제와 이름 변경은 다음 릴리스로 나눈다
+  (`docs/ops/deploy.md` "롤백에 안전한 마이그레이션"). PR의 `backend-test`는 Release 브랜치의 마이그레이션으로 만든 스키마에
+  표마다 합성 행을 넣고 새 마이그레이션을 올려 빈 DB의 스키마와 대조한다(`FlywayUpgradeFromReleaseTest`). 로컬에서는
+  `ACCENTURY_PREVIOUS_MIGRATIONS`에 Release의 `db/migration`을 꺼낸 디렉터리를 주고 돌린다(테스트 클래스 주석).
 - 테스트 정의는 발행 후 불변이다 (§5.4). 대본 한 글자를 고쳐도 새 testVersion을 새 마이그레이션으로
   발행하고, 활성 전환은 배포 뒤 `PUT /admin/v0/active-version`이 따로 한다 (2단계 롤아웃).
   예외는 하나다. V15는 세션, 채점, 세트 구성이 바뀌지 않는 화면용 필드(`emotion`) 하나만 더하는 일이라

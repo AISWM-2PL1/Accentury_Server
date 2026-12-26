@@ -326,7 +326,15 @@
 
 #### 이미지는 한 번만 빌드하고 prod는 승격만 한다 (KAN-128)
 
-이미지는 Dev 푸시에서 한 번만 만들고 prod는 검증된 그 SHA를 고른다(2026-08-17 확정, deploy.yml 머리 주석). 검증은 처음에 staging 반영과 스모크였고, 2026-12 KAN-376부터는 GitHub 러너의 compose 풀스택 스모크와 실모델 ai 기동이다. prod에서 재빌드하면 검증이 무의미해진다. 검증 표시는 SSM 교차 읽기 대신 ECR 태그 `verified-<sha>`로 남긴다(Codex P1). prod 역할의 ECR 조회 권한만으로 확인되고, IMMUTABLE이 새 태그 추가는 허용하기 때문이다. Release의 후보 SHA에 표시가 없으면 더 오래된 SHA로 건너뛰지 않고 실패한다. 서버 변경이 조용히 빠지는 것을 막기 위해서다.
+이미지는 Dev 푸시에서 한 번만 만들고 prod는 검증된 그 SHA를 고른다(2026-08-17 확정, deploy.yml 머리 주석). 검증은 처음에 staging 반영과 스모크였고, 2026-12 KAN-376부터는 GitHub 러너의 compose 풀스택 스모크와 실모델 ai 기동이다. KAN-380(2026-12-26)이 arm64 러너의 backend arm64 변형 스모크를 더했다. prod에서 재빌드하면 검증이 무의미해진다. 검증 표시는 SSM 교차 읽기 대신 ECR 태그 `verified-<sha>`로 남긴다(Codex P1). prod 역할의 ECR 조회 권한만으로 확인되고, IMMUTABLE이 새 태그 추가는 허용하기 때문이다. Release의 후보 SHA에 표시가 없으면 더 오래된 SHA로 건너뛰지 않고 실패한다. 서버 변경이 조용히 빠지는 것을 막기 위해서다.
+
+#### PR에서 prod plan을 돌리지 않는다 (KAN-380, 2026-12-26)
+
+infra를 바꾼 PR에서 CI는 `terraform fmt`와 `validate`만 본다(AWS 자격 증명 없음). PR마다 prod plan 요약을 남기는 안을 만들어 봤다가 뺐다. plan에는 prod를 읽는 OIDC 역할이 필요한데, provider가 `aws_ssm_parameter`를 읽을 때 SecureString을 늘 복호화하므로(WithDecryption 고정) refresh까지 하려면 그 역할이 JWT 키, 관리자 토큰, IdP 키를 읽을 수 있어야 한다. refresh를 끄고 시크릿 읽기를 막는 절충안도 있었지만, 두 사람이 apply 전에 로컬에서 plan을 보는 지금은 리뷰 편의보다 prod를 읽는 주체가 하나 느는 위험과 관리 부담이 크다고 봤다. 팀이 커지거나 infra PR을 남이 리뷰하게 되면 그 절충안(refresh 없음, ReadOnlyAccess 위에 KMS 복호화, 시크릿, state 밖 S3 객체, ECR 이미지, 로그 내용 Deny)을 다시 본다.
+
+#### arm64 변형은 무료 arm64 러너에서 띄워 본다 (KAN-380, 2026-12-26)
+
+prod backend는 Fargate ARM64(KAN-381)인데 build job은 x86 러너에서 QEMU로 arm64 변형을 만든다. x86 러너에서 QEMU로 띄워 보는 안은 에뮬레이션이라 기동이 수 분대일 것으로 보고(추정) 버리고, 공개 레포에 무료인 `ubuntu-24.04-arm` 러너에서 올린 이미지를 받아 compose 스모크를 돌린다. 추가 비용은 없다(이미지 전송은 AWS 무료 전송량 안).
 
 #### ai 먼저 올리고 역순으로 되돌린다 (KAN-128, KAN-165)
 

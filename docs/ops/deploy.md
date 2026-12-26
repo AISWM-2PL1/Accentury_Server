@@ -99,12 +99,13 @@ scripts/publish-share-assets.sh prod
 
 ### 러너 검증과 verified 표시 (KAN-376)
 
-Dev 푸시의 `verify` job이 방금 ECR에 올린 두 이미지를 다시 받아 GitHub 러너(ubuntu-latest, 공개 레포 표준 러너 4 vCPU, 16GB) 안에서 두 가지를 본다. 둘 다 통과하면 같은 이미지에 ECR 태그 `verified-<sha>`를 하나 더 붙인다(IMMUTABLE은 기존 태그 덮어쓰기만 막는다). prod는 수동 입력이든 자동 승격이든 이 표시가 있는 SHA만 받으므로, 빌드는 됐지만 검증에서 실패한 이미지는 prod에 갈 수 없다. 표시는 prod 배포 역할의 ECR 조회 권한만으로 확인된다.
+Dev 푸시의 `verify` job과 `verify-arm64` job이 방금 ECR에 올린 이미지를 다시 받아 GitHub 러너(공개 레포 표준 러너 4 vCPU, 16GB, 무료) 안에서 아래 세 가지를 본다. 모두 통과하면 `mark-verified` job이 같은 이미지에 ECR 태그 `verified-<sha>`를 하나 더 붙인다(IMMUTABLE은 기존 태그 덮어쓰기만 막는다). prod는 수동 입력이든 자동 승격이든 이 표시가 있는 SHA만 받으므로, 빌드는 됐지만 검증에서 실패한 이미지는 prod에 갈 수 없다. 표시는 prod 배포 역할의 ECR 조회 권한만으로 확인된다.
 
 | 검증 | 하는 일 | 스크립트 |
 | --- | --- | --- |
 | compose 풀스택 스모크 | 올린 backend 이미지와 가짜 엔진 AI, PostgreSQL 16을 루트 `docker-compose.yml`로 띄우고 `scripts/e2e_smoke.py`를 돌린다. Flyway와 Hibernate validate, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지를 본다 | `scripts/compose-smoke.sh` (`BACKEND_IMAGE`를 주면 `scripts/compose-smoke.backend-image.yml` 오버레이로 그 이미지를 쓴다) |
 | 실모델 ai 기동 | 올린 ai 이미지를 운영과 같은 메모리 상한 3GiB(swap 없음)와 내부 호출 토큰 필수로 띄워 워밍업을 마치고 `/internal/v0/health`가 200 UP이 될 때까지 기다린다(최대 600초). 걸린 시간, 그때 메모리, 최대 메모리(cgroup `memory.peak`)를 실행 요약에 남긴다 | `scripts/ai-image-check.sh` |
+| backend arm64 변형 (KAN-380) | prod backend는 Fargate ARM64인데 build는 x86 러너에서 QEMU로 arm64 변형을 만든다. `verify-arm64` job이 arm64 러너(`ubuntu-24.04-arm`)에서 올린 backend 이미지를 받아(arm64 변형이 골라진다) 위와 같은 compose 풀스택 스모크를 돌린다 | `scripts/compose-smoke.sh` |
 
 PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke` job이 backend와 가짜 AI를 소스에서 빌드해 `scripts/compose-smoke.sh`를 부른다. AWS 자격 증명이 필요 없어 Dependabot PR에서도 돌고, Dev 룰셋의 required check다. 병합 전에는 소스로, 병합 뒤에는 올린 이미지로 같은 시나리오를 두 번 보는 셈이다.
 
@@ -115,9 +116,9 @@ PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke
 | 실제 IAM 권한, SSM 값, RDS 연결(서버 인증서 검증, Secrets Manager 자격 증명) | backend는 필수 설정이 빠지면 기동을 거부하고(`DeploymentConfigGuard`) 반영이 자동 롤백된다 |
 | CloudFront와 WAF 동작 | prod 스모크가 WAF 예외 경로 하나를 확인한다 |
 | AI 호스트 부팅 스크립트와 EC2 위의 compose | 반영은 한 대씩 reload하고 docker healthcheck와 호스트 health 200을 확인한다 |
-| 실모델 채점 정확도 | 러너는 기동과 워밍업까지만 본다. 계약 스위트 자동 실행은 KAN-380에서 한다 |
+| 실모델 계약과 채점 정확도 | 러너는 기동과 워밍업까지만 본다. 계약 적합성 스위트(`ai/tests/contract`)는 아직 사람이 이미지 안에서 돌린다(`ai/README.md`). 정확도 회귀는 실발화가 필요해 모델을 바꿀 때 따로 잰다 |
 
-테스트는 파이프라인에서 다시 돌리지 않는다. PR의 `backend-test`, `ai-test`, `compose-smoke`가 게이트다. prod E2E 스모크는 반영 직후 같은 job에서 `scripts/e2e_smoke.py`를 직접 부르고, 관리자 토큰은 prod SSM에서 읽어 합성 트래픽으로 표시한다. `e2e-smoke.yml`의 `workflow_call`을 쓰지 않는 이유는 토큰을 job output으로 넘기면 GitHub이 마스킹된 값이라며 output을 버리기 때문이다. `e2e-smoke.yml`의 `workflow_dispatch`는 승격과 무관한 수동 재실행용으로 남아 있다.
+테스트는 파이프라인에서 다시 돌리지 않는다. PR의 `backend-test`(직전 릴리스 스키마 위 마이그레이션 검사 포함, 아래 "롤백에 안전한 마이그레이션"), `ai-test`, `compose-smoke`가 게이트다. prod E2E 스모크는 반영 직후 같은 job에서 `scripts/e2e_smoke.py`를 직접 부르고, 관리자 토큰은 prod SSM에서 읽어 합성 트래픽으로 표시한다. `e2e-smoke.yml`의 `workflow_call`을 쓰지 않는 이유는 토큰을 job output으로 넘기면 GitHub이 마스킹된 값이라며 output을 버리기 때문이다. `e2e-smoke.yml`의 `workflow_dispatch`는 승격과 무관한 수동 재실행용으로 남아 있다.
 
 **prod 스모크 실패는 실행을 실패로 만들지만 반영을 되돌리지는 않는다.** 스모크가 보는 것은 이미지가 아니라 전 구간이라, 원인이 이미지가 아닐 수 있다. 되돌리려면 수동 실행에 직전 SHA를 넣는다.
 
@@ -125,12 +126,27 @@ PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke
 
 `infra/modules/deploy`의 두 정책이다. 빌드 역할 `accentury-prod-github-build`(정책 `image-build`, environment `build`)와 prod 배포 역할 `accentury-prod-github-deploy`(정책 `image-deploy`, environment `prod`)다.
 
-- 빌드 역할은 ECR 세 리포지토리(`backend`, `ai`, `ai-model`) 읽기와 배포용 두 리포지토리 push(verified 태그 포함)만 갖는다. SSM, Run Command, ECS 권한이 없어 어느 환경에도 반영할 수 없다.
+- 빌드 역할은 ECR 세 리포지토리(`backend`, `ai`, `ai-model`) 읽기와 배포용 두 리포지토리 push(verified 태그 포함)만 갖는다. SSM, Run Command, ECS 권한이 없어 어느 환경에도 반영할 수 없다. build, verify, verify-arm64, mark-verified job이 이 역할을 맡는다.
 - prod 배포 역할은 ECR을 조회만 한다(`ci_image_push = false`). prod로 가는 이미지는 언제나 빌드 역할이 만들고 러너 검증을 거친 것이다.
 - Run Command는 자기 환경 이름이 붙은 ai 호스트(`accentury-{env}-ai`)에만 보낼 수 있다. ASG 프로세스 정지와 재개도 이 환경 ai ASG 하나로 좁혀져 있다.
 - ECS는 이 환경의 backend 서비스 ARN에만 `UpdateService`, `DescribeServices`를 할 수 있고, `ListTasks`, `DescribeTasks`는 이 환경 클러스터 조건으로 좁힌다.
 - `RegisterTaskDefinition`은 이 환경 태스크 정의 패밀리 ARN(`accentury-{env}-backend`와 그 리비전)으로 좁힌다. `DescribeTaskDefinition`, `DeregisterTaskDefinition`, `ListTaskDefinitions`는 AWS가 리소스 수준 권한을 지원하지 않아 `*`다. 같은 계정에 배포 역할이 여럿이면 서로의 패밀리 리비전을 deregister할 수 있는 표면이 남는데(등록은 못 한다), 삭제가 아니라 INACTIVE 전환이고 도는 서비스에는 영향이 없어 수용한다. 2026-12 계정 이전 뒤로는 prod 배포 역할 하나뿐이다.
 - 리비전 등록에 필요한 `iam:PassRole`은 이 환경의 실행 역할과 태스크 역할 둘에 `iam:PassedToService = ecs-tasks.amazonaws.com` 조건으로 한정한다.
+
+### 롤백에 안전한 마이그레이션 (KAN-380)
+
+자동 롤백은 이미지만 직전 SHA로 되돌린다. Flyway는 되돌리지 않으므로(down 마이그레이션 없음) DB는 새 스키마인 채로 옛 이미지가 붙는다. 옛 이미지는 기동할 때 Hibernate validate로 엔티티와 스키마를 대조하는데, 엔티티에 없는 컬럼과 표는 넘어가고 엔티티가 찾는 컬럼이나 표가 없으면 기동을 거부한다. 그래서 새 마이그레이션은 옛 이미지가 그대로 돌 수 있게 쓴다. staging이 없어진 뒤로는 prod 반영이 첫 실전이라 자동 롤백이 마지막 방어선이고, 이 규칙이 그 롤백을 살려 둔다.
+
+| 바꾸는 것 | 이번 릴리스 | 다음 릴리스 이후 |
+| --- | --- | --- |
+| 컬럼이나 표 추가 | 추가한다. 컬럼은 NULL을 허용하거나 기본값을 둔다. 옛 이미지는 그 컬럼을 모른 채 INSERT하므로 둘 중 하나가 있어야 롤백 뒤에도 쓰기가 된다. 기존 행이 있는 표에 기본값 없는 NOT NULL 컬럼은 마이그레이션 자체가 실패한다. | 필요하면 값을 채운 뒤 NOT NULL로 바꾼다. |
+| 컬럼이나 표 삭제 | 코드(엔티티와 쿼리)에서 먼저 쓰지 않게 하고 스키마는 둔다. | 그 코드가 prod에 나간 다음 릴리스에서 지운다. |
+| 이름이나 타입 변경 | 새 컬럼을 더하고 값을 옮기고 코드는 새 컬럼을 쓴다. 옛 컬럼은 둔다. | 옛 컬럼을 지운다. |
+| 제약 강화(NOT NULL, CHECK, UNIQUE) | 기존 데이터가 그 제약을 만족하는지 먼저 확인하고, 아니면 값을 고치는 마이그레이션을 앞에 둔다. | 해당 없음. |
+
+- 이미 릴리스에 나간 마이그레이션 파일은 고치지 않는다. 스키마를 바꾸려면 새 파일을 더한다(체크섬 검증, `backend/README.md` "Flyway 마이그레이션").
+- 롤백 대상이 되는 직전 SHA의 엔티티가 새 스키마에서 validate를 통과하는지가 기준이다. 두 릴리스에 걸쳐 나누면 언제 되돌려도 직전 이미지는 자기가 아는 컬럼을 그대로 찾는다.
+- PR의 `backend-test`가 `FlywayUpgradeFromReleaseTest`로 이를 일부 확인한다. Release 브랜치의 마이그레이션으로 만든 스키마에 표마다 합성 행을 넣고 이 PR의 마이그레이션을 올린 뒤, 빈 DB에서 만든 스키마와 컬럼, 제약, 인덱스를 대조한다. 기존 행이 있어야 깨지는 마이그레이션과 릴리스에 나간 파일의 수정이 여기서 걸린다. 옛 이미지가 새 스키마에서 기동하는지는 이 테스트가 보지 않으니 위 표를 따른다.
 
 ## 실모델 베이스 이미지 push (KAN-173)
 
