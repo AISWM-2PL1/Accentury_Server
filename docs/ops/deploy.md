@@ -5,7 +5,7 @@
 관련 코드:
 - [.github/workflows/deploy.yml](../../.github/workflows/deploy.yml) (Image Deploy), [.github/workflows/test.yml](../../.github/workflows/test.yml) (`compose-smoke`)
 - [scripts/push-images.sh](../../scripts/push-images.sh), [scripts/e2e_smoke.py](../../scripts/e2e_smoke.py)
-- [scripts/compose-smoke.sh](../../scripts/compose-smoke.sh), [scripts/ai-image-check.sh](../../scripts/ai-image-check.sh) (러너 검증, KAN-376)
+- [scripts/compose-smoke.sh](../../scripts/compose-smoke.sh), [scripts/ai-image-check.sh](../../scripts/ai-image-check.sh), [scripts/ai-contract-check.sh](../../scripts/ai-contract-check.sh) (러너 검증, KAN-376)
 - [scripts/publish-well-known.sh](../../scripts/publish-well-known.sh), [scripts/publish-share-assets.sh](../../scripts/publish-share-assets.sh)
 - [infra/well-known](../../infra/well-known), [infra/share-assets](../../infra/share-assets)
 - [infra/modules/deploy](../../infra/modules/deploy) (`image-deploy`, `image-build` 정책)
@@ -62,9 +62,9 @@ scripts/publish-share-assets.sh prod
 
 | 트리거 | 하는 일 |
 | --- | --- |
-| Dev 푸시 (`backend/**`, `ai/**`, `scripts/push-images.sh`, `scripts/e2e_smoke.py`, 러너 검증 스크립트 3개, `docker-compose.yml`, `.github/workflows/deploy.yml`) | build: `scripts/push-images.sh`로 두 이미지를 commit SHA 7자리 태그로 ECR에 push(이미 있으면 건너뜀). backend는 linux/amd64와 linux/arm64를 함께 담은 멀티 아키텍처 이미지(QEMU와 buildx, KAN-381)이고 ai는 linux/amd64 하나다 → verify: 러너 검증(아래 절) → `verified-<sha>` 표시. 어느 환경에도 반영하지 않는다 |
+| Dev 푸시 (`backend/**`, `ai/**`, `scripts/push-images.sh`, `scripts/e2e_smoke.py`, 러너 검증 스크립트 4개, `docker-compose.yml`, `.github/workflows/deploy.yml`) | build: `scripts/push-images.sh`로 두 이미지를 commit SHA 7자리 태그로 ECR에 push(이미 있으면 건너뜀). backend는 linux/amd64와 linux/arm64를 함께 담은 멀티 아키텍처 이미지(QEMU와 buildx, KAN-381)이고 ai는 linux/amd64 하나다 → verify: 러너 검증(아래 절) → `verified-<sha>` 표시. 어느 환경에도 반영하지 않는다 |
 | Release 푸시 (같은 paths) | 빌드 없음. merge commit의 2번째 부모(Dev 끝)부터 거슬러 **처음 만나는 빌드된 SHA**가 후보다. 그 SHA에 `verified-<sha>` 태그(러너 검증 통과 표시)가 없으면 더 오래된 것으로 건너뛰지 않고 실패한다(서버 변경이 조용히 빠지는 것을 막는다). environment `prod`의 required reviewers 승인 대기 → prod 반영 → E2E 스모크(KAN-217) |
-| 수동 실행 `prod` | `image_tag`는 커밋 SHA hex(소문자, 7자에서 40자, 보통 7자)만 받고, 다른 형식이면 AWS 자격 증명을 받기 전 "수동 입력 형식 확인" 단계에서 실패한다(승인 게이트 뒤). ECR 대조는 고정 문자열 비교다. 롤백에 쓰는 직전 SSM `IMAGE_TAG`와 원격 스크립트에 넣는 태그는 ECR 태그 문자 집합(영문, 숫자, 점, 밑줄, 하이픈, 128자 이하)으로 한 번 더 검사한다. 비우면 위 승격 규칙이다. **롤백 = 이전 SHA를 `image_tag`에 넣는 것**(같은 절차, 재빌드 없음) |
+| 수동 실행 `prod` | `image_tag`는 커밋 SHA hex(소문자, 7자에서 40자, 보통 7자)만 받고, 다른 형식이면 AWS 자격 증명을 받기 전 "수동 입력 형식 확인" 단계에서 실패한다(승인 게이트 뒤). ECR 대조는 고정 문자열 비교다. 롤백에 쓰는 직전 SSM `IMAGE_TAG`와 원격 스크립트에 넣는 태그는 ECR 태그 문자 집합(영문, 숫자, 점, 밑줄, 하이픈, 128자 이하)으로 한 번 더 검사한다. 비우면 위 승격 규칙이다. **롤백 = 이전 SHA를 `image_tag`에 넣는 것**(같은 절차, 재빌드 없음). AI 호스트가 t3.small인 동안에는 Zipformer 교체(KAN-383) 이전 SHA로 되돌리지 않는다. 그 이미지는 메모리에 들어가지 않으므로 호스트를 먼저 키운다(`ai/README.md` "MFA 상주화와 Zipformer 전사") |
 | 수동 실행 `build` | 고른 브랜치의 현재 커밋으로 Dev 푸시와 같은 build와 verify를 돈다. `image_tag`는 비운다. environment `build`의 branch policy가 Dev라 다른 브랜치에서는 역할을 맡지 못한다. Dev 푸시의 검증이 러너 사정으로 실패했을 때는 그 실행의 재실행(Re-run)이 더 간단하다 |
 
 ### 반영 순서
@@ -99,12 +99,13 @@ scripts/publish-share-assets.sh prod
 
 ### 러너 검증과 verified 표시 (KAN-376)
 
-Dev 푸시의 `verify` job과 `verify-arm64` job이 방금 ECR에 올린 이미지를 다시 받아 GitHub 러너(공개 레포 표준 러너 4 vCPU, 16GB, 무료) 안에서 아래 세 가지를 본다. 모두 통과하면 `mark-verified` job이 같은 이미지에 ECR 태그 `verified-<sha>`를 하나 더 붙인다(IMMUTABLE은 기존 태그 덮어쓰기만 막는다). prod는 수동 입력이든 자동 승격이든 이 표시가 있는 SHA만 받으므로, 빌드는 됐지만 검증에서 실패한 이미지는 prod에 갈 수 없다. 표시는 prod 배포 역할의 ECR 조회 권한만으로 확인된다.
+Dev 푸시의 `verify` job과 `verify-arm64` job이 방금 ECR에 올린 이미지를 다시 받아 GitHub 러너(공개 레포 표준 러너 4 vCPU, 16GB, 무료) 안에서 아래 네 가지를 본다. 모두 통과하면 `mark-verified` job이 같은 이미지에 ECR 태그 `verified-<sha>`를 하나 더 붙인다(IMMUTABLE은 기존 태그 덮어쓰기만 막는다). prod는 수동 입력이든 자동 승격이든 이 표시가 있는 SHA만 받으므로, 빌드는 됐지만 검증에서 실패한 이미지는 prod에 갈 수 없다. 표시는 prod 배포 역할의 ECR 조회 권한만으로 확인된다.
 
 | 검증 | 하는 일 | 스크립트 |
 | --- | --- | --- |
 | compose 풀스택 스모크 | 올린 backend 이미지와 가짜 엔진 AI, PostgreSQL 16을 루트 `docker-compose.yml`로 띄우고 `scripts/e2e_smoke.py`를 돌린다. Flyway와 Hibernate validate, backend와 AI의 내부 호출(토큰 포함), 세션 생성부터 결과 조회까지를 본다 | `scripts/compose-smoke.sh` (`BACKEND_IMAGE`를 주면 `scripts/compose-smoke.backend-image.yml` 오버레이로 그 이미지를 쓴다) |
-| 실모델 ai 기동 | 올린 ai 이미지를 운영과 같은 메모리 상한 3GiB(swap 없음)와 내부 호출 토큰 필수로 띄워 워밍업을 마치고 `/internal/v0/health`가 200 UP이 될 때까지 기다린다(최대 600초). 걸린 시간, 그때 메모리, 최대 메모리(cgroup `memory.peak`)를 실행 요약에 남긴다 | `scripts/ai-image-check.sh` |
+| 실모델 ai 기동 | 올린 ai 이미지를 운영과 같은 메모리 상한 1400MiB(swap 없음)와 내부 호출 토큰 필수로 띄워 워밍업을 마치고 `/internal/v0/health`가 200 UP이 될 때까지 기다린다(최대 600초). 걸린 시간, 그때 메모리, 최대 메모리(cgroup `memory.peak`)를 실행 요약에 남긴다 | `scripts/ai-image-check.sh` |
+| 실모델 계약 스위트 | 같은 ai 이미지 안에서 `ai/tests/contract`를 돌린다. 응답 봉투, 점수 재현성, 시간과 크기 상한, 판정 실패 코드, 음성 잔존을 본다. 입력은 합성음이고, 건너뛴 항목이 있으면 실패다. 걸린 시간과 최대 메모리를 실행 요약에 남긴다 | `scripts/ai-contract-check.sh` |
 | backend arm64 변형 (KAN-380) | prod backend는 Fargate ARM64인데 build는 x86 러너에서 QEMU로 arm64 변형을 만든다. `verify-arm64` job이 arm64 러너(`ubuntu-24.04-arm`)에서 올린 backend 이미지를 받아(arm64 변형이 골라진다) 위와 같은 compose 풀스택 스모크를 돌린다 | `scripts/compose-smoke.sh` |
 
 PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke` job이 backend와 가짜 AI를 소스에서 빌드해 `scripts/compose-smoke.sh`를 부른다. AWS 자격 증명이 필요 없어 Dependabot PR에서도 돌고, Dev 룰셋의 required check다. 병합 전에는 소스로, 병합 뒤에는 올린 이미지로 같은 시나리오를 두 번 보는 셈이다.
@@ -116,7 +117,7 @@ PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke
 | 실제 IAM 권한, SSM 값, RDS 연결(서버 인증서 검증, Secrets Manager 자격 증명) | backend는 필수 설정이 빠지면 기동을 거부하고(`DeploymentConfigGuard`) 반영이 자동 롤백된다 |
 | CloudFront와 WAF 동작 | prod 스모크가 WAF 예외 경로 하나를 확인한다 |
 | AI 호스트 부팅 스크립트와 EC2 위의 compose | 반영은 한 대씩 reload하고 docker healthcheck와 호스트 health 200을 확인한다 |
-| 실모델 계약과 채점 정확도 | 러너는 기동과 워밍업까지만 본다. 계약 적합성 스위트(`ai/tests/contract`)는 아직 사람이 이미지 안에서 돌린다(`ai/README.md`). 정확도 회귀는 실발화가 필요해 모델을 바꿀 때 따로 잰다 |
+| 실모델 채점 정확도 | 계약 스위트는 합성음 하나로 계약만 보고 점수가 맞는지는 보지 않는다. 모델을 바꿀 때 따로 측정한다 |
 
 테스트는 파이프라인에서 다시 돌리지 않는다. PR의 `backend-test`(직전 릴리스 스키마 위 마이그레이션 검사 포함, 아래 "롤백에 안전한 마이그레이션"), `ai-test`, `compose-smoke`가 게이트다. prod E2E 스모크는 반영 직후 같은 job에서 `scripts/e2e_smoke.py`를 직접 부르고, 관리자 토큰은 prod SSM에서 읽어 합성 트래픽으로 표시한다. `e2e-smoke.yml`의 `workflow_call`을 쓰지 않는 이유는 토큰을 job output으로 넘기면 GitHub이 마스킹된 값이라며 output을 버리기 때문이다. `e2e-smoke.yml`의 `workflow_dispatch`는 승격과 무관한 수동 재실행용으로 남아 있다.
 
@@ -150,7 +151,7 @@ PR 단계에도 같은 compose 스모크가 돈다. `test.yml`의 `compose-smoke
 
 ## 실모델 베이스 이미지 push (KAN-173)
 
-`ai/` 컨테이너는 모델 담당이 만든 이미지 `accentury-track1`(KAN-159, MFA + Whisper large-v3 + Praat)을 `ai/Dockerfile`의 `FROM` 베이스로 쓴다(KAN-22). 그 이미지는 ECR `accentury/ai-model`에 두고, CI가 아니라 **모델 담당이 직접 push한다**. 배포용 리포지토리 2개(`accentury/backend`, `accentury/ai`)는 `scripts/push-images.sh`가 commit SHA 태그로 자동 push하는 곳이라 **손으로 올린 이미지를 섞지 않는다.**
+`ai/` 컨테이너는 모델 담당이 만든 이미지 `accentury-track1`(KAN-159, MFA + 전사 모델 + Praat)을 `ai/Dockerfile`의 `FROM` 베이스로 쓴다(KAN-22). 그 이미지는 ECR `accentury/ai-model`에 두고, CI가 아니라 **모델 담당이 직접 push한다**. 배포용 리포지토리 2개(`accentury/backend`, `accentury/ai`)는 `scripts/push-images.sh`가 commit SHA 태그로 자동 push하는 곳이라 **손으로 올린 이미지를 섞지 않는다.**
 
 - 권한: IAM 사용자 `accentury_admin` 또는 `seongju`(둘 다 AdministratorAccess). 콘솔에서 발급하고 Terraform 밖에 둔다. 리포지토리 한정 정책은 만들지 않는다(2026-08-31 결정, KAN-173). 옛 계정에서 이 일을 하던 `jaeyoung`은 새 계정(2026-12, KAN-373)에 만들지 않았다.
 - 태그: 모델 해시(예: `3af5ff6`). 날짜 태그를 쓰지 않는다. IMMUTABLE이라 같은 태그는 다시 올릴 수 없고, 모델이 바뀌면 새 해시 태그로 올린다.

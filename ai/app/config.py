@@ -106,8 +106,6 @@ class Settings:
     track1_ref_dir: Path | None = None
     #: 서비스 문장 목록. ``None``이면 전달본의 기본값을 쓴다 (위와 같은 이유)
     track1_sentences: Path | None = None
-    #: Whisper를 올릴 장치 - ``auto``면 전달본이 cuda, mps, cpu 순으로 고른다
-    track1_device: str = "auto"
     #: 가중치 적재의 상한 (초)
     track1_load_timeout_seconds: float = DEFAULT_TRACK1_LOAD_TIMEOUT_SECONDS
     #: 가짜 엔진(:mod:`app.fake`)이 판정 실패를 내는 itemId - E2E의 실패 갈래 수단. ``None``이면 없다
@@ -157,7 +155,6 @@ class Settings:
             ),
             track1_ref_dir=_optional_path(source.get("ACCENTURY_AI_TRACK1_REF_DIR")),
             track1_sentences=_optional_path(source.get("ACCENTURY_AI_TRACK1_SENTENCES")),
-            track1_device=source.get("ACCENTURY_AI_TRACK1_DEVICE", "auto"),
             track1_load_timeout_seconds=float(
                 source.get(
                     "ACCENTURY_AI_TRACK1_LOAD_TIMEOUT_SECONDS", DEFAULT_TRACK1_LOAD_TIMEOUT_SECONDS

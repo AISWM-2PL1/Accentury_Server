@@ -29,7 +29,7 @@ bootstrap과 환경 스택을 처음 짓고, 다시 짓고, 철거하는 절차�
   aws acm add-tags-to-certificate --region ap-northeast-2 --certificate-arn <arn> --tags Key=accentury-role,Value=wildcard
   ```
 
-- ECR 이미지 (KAN-120): backend Fargate 태스크는 ARM64(Graviton, KAN-381)이고 ai 호스트(c7i.large)는 x86_64다. 그래서
+- ECR 이미지 (KAN-120): backend Fargate 태스크는 ARM64(Graviton, KAN-381)이고 ai 호스트(t3.small)는 x86_64다. 그래서
   backend 이미지는 linux/amd64와 linux/arm64를 함께 담은 멀티 아키텍처 이미지이고 ai 이미지는 linux/amd64 하나다
   (`scripts/push-images.sh`의 `BACKEND_PLATFORMS`와 `PLATFORM`). 태스크나 호스트의 아키텍처가 이미지에 없으면 exec format error로
   바로 죽고, backend는 회로 차단기가 되돌린다 ([deploy.md "이미지 배포 파이프라인과 롤백"](deploy.md#이미지-배포-파이프라인과-롤백-kan-128)).

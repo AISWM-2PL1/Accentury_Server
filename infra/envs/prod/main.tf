@@ -160,8 +160,8 @@ module "fargate" {
 }
 
 # ai 호스트 - 1대 고정 ASG의 전용 추론 EC2 (KAN-36, KAN-381 - KAN-201의 내부 ALB와 오토스케일링을 걷어 냈다). 준비된
-# 인스턴스가 backend가 부르는 이름(network 모듈 ai_dns_name)을 자기 사설 IP로 UPSERT한다. 인스턴스 유형은 c7i.large
-# (KAN-370, 그 전에는 c7i.xlarge)이고, 루트 볼륨만 실모델 전환(B단계)에서 tfvars로 40GB가 된다.
+# 인스턴스가 backend가 부르는 이름(network 모듈 ai_dns_name)을 자기 사설 IP로 UPSERT한다. 인스턴스 유형은 t3.small
+# (KAN-383, 그 전에는 c7i.large)이고, 루트 볼륨만 실모델 전환(B단계)에서 tfvars로 40GB가 된다.
 module "ai_host" {
   source = "../../modules/ai-host"
 

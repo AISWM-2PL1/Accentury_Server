@@ -106,9 +106,9 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
          │       │ + X-Accentury-Internal-Token (ai-sg: backend-sg만 8000)
          │       ▼
          │      ┌──────────────────────────────────────────────────────┐
-         │      │ ai 호스트 EC2 c7i.large x86, ASG 1대 고정             │
+         │      │ ai 호스트 EC2 t3.small x86, ASG 1대 고정              │
          │      │   health 200 뒤 레코드 UPSERT, 그다음 시작 훅 완료     │
-         │      │   루트 40GiB, ai 컨테이너 mem_limit 3g                 │
+         │      │   루트 40GiB, ai 컨테이너 mem_limit 1400m              │
          │      │   iptables DOCKER-USER: 컨테이너 → VPC 밖 egress DROP  │
          │      │   IMDSv2 hop limit 1, health 타이머 → CloudWatch       │
          │      │   docker compose (docker-compose.ai.yml)               │
@@ -144,7 +144,7 @@ Route 53 호스팅 영역 ── Porkbun에서 NS 위임 ── ACM 인증서 2�
   infra PR test.yml terraform job → fmt, validate (AWS 자격 증명 없음, plan과 apply는 사람이 로컬에서)
   이미지 deploy.yml
     Dev 병합     → 이미지 빌드 → ECR push(SHA)
-                   → 러너 검증(올린 backend + 가짜 AI compose 풀스택 스모크, 실모델 ai 3GiB 상한 기동,
+                   → 러너 검증(올린 backend + 가짜 AI compose 풀스택 스모크, 실모델 ai 1400MiB 상한 기동과 계약 스위트,
                       arm64 러너에서 backend arm64 변형 스모크) → verified 태그
     Release 병합 → 재빌드 없이 Dev 이력의 최신 빌드 SHA(verified 필수) → (environment 승인) → SSM IMAGE_TAG 갱신
                    → ai 호스트 Run Command reload → healthy
@@ -185,7 +185,7 @@ Terraform 입력 중 환경에 딸린 값은 `envs/prod`의 `terraform.tfvars`�
 | AI AMI 파이프라인 | 끔 | `ai_ami_pipeline_enabled` - `modules/ai-ami`. 구운 AMI를 쓰지 않아 끈다. 다시 실험할 때만 켠다 |
 
 그 밖의 주요 값과 정하는 곳: backend 태스크 ARM64 0.25 vCPU / 1 GB 1개(`modules/fargate` 기본값), AI 호스트 1대
-c7i.large와 루트 40GiB(tfvars `ai_instance_type`, `ai_root_volume_size`), 관리자 토큰과 내부 호출 토큰(환경별 난수, write-only).
+t3.small과 루트 40GiB(tfvars `ai_instance_type`, `ai_root_volume_size`), 관리자 토큰과 내부 호출 토큰(환경별 난수, write-only).
 
 역할 권한은 자기 환경으로 좁혀져 있다. backend 실행 역할과 태스크 역할, ai 호스트 역할은 자기 환경의 SSM 경로와
 시크릿 ARN만 허용하고, 프라이빗 영역 `accentury.internal`은 그 환경 VPC에만 연결된다. ai 호스트 역할에 붙은

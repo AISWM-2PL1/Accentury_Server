@@ -5,15 +5,15 @@
 #
 # staging이 있던 동안은 Dev 병합마다 staging AI 호스트가 새 이미지를 띄워 봤다. 그 자리를 러너가 한다.
 # 보는 것은 컨테이너 기동, 모델 적재(워밍업), /internal/v0/health의 200 UP이다. 채점이 맞는지는 보지 않는다
-# (실모델 계약 스위트 자동화는 KAN-380).
+# (계약은 같은 job에서 이어 도는 scripts/ai-contract-check.sh가 본다, KAN-380).
 #
-# 운영과 맞추는 것은 메모리 상한(infra/modules/ai-host/docker-compose.ai.yml의 mem_limit 3g, 운영 호스트처럼 swap
+# 운영과 맞추는 것은 메모리 상한(infra/modules/ai-host/docker-compose.ai.yml의 mem_limit 1400m, 운영 호스트처럼 swap
 # 없음), 내부 호출 토큰 필수, 헬스 체크 명령과 간격이다. 상한을 넘는 이미지는 여기서 OOM으로 죽어 verified를 받지
 # 못한다. 끝에 기동부터 healthy까지 걸린 시간과 그때의 메모리, cgroup이 기록한 최대 메모리를 찍는다.
 set -euo pipefail
 
 IMAGE="${1:?사용법: scripts/ai-image-check.sh <이미지>}"
-MEM_LIMIT="${AI_MEM_LIMIT:-3g}"
+MEM_LIMIT="${AI_MEM_LIMIT:-1400m}"
 # 운영 배포의 healthy 대기와 같은 600초다(deploy.yml의 원격 반영 스크립트).
 TIMEOUT="${AI_HEALTH_TIMEOUT:-600}"
 NAME="ai-image-check-$$"
@@ -46,6 +46,14 @@ while :; do
   fi
   sleep 5
 done
+
+# 워밍업 중 워커가 OOM으로 죽고 다시 떠서 healthy가 됐을 수도 있다. 상한이 모자란다는 뜻이라 실패다.
+oom_kills=$(docker exec "$NAME" awk '/^oom_kill /{print $2}' /sys/fs/cgroup/memory.events 2>/dev/null || true)
+if [[ "${oom_kills:-0}" -gt 0 ]]; then
+  echo "메모리 상한 ${MEM_LIMIT}에서 워밍업 중 OOM이 났다 (oom_kill ${oom_kills})."
+  docker logs --tail 80 "$NAME" 2>&1 || true
+  exit 1
+fi
 
 usage=$(docker stats --no-stream --format '{{.MemUsage}}' "$NAME")
 # cgroup v2의 memory.peak(커널 5.19 이상). 컨테이너 안에서 보면 자기 cgroup이다. 없으면 표시만 비운다.

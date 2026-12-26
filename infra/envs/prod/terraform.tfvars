@@ -14,11 +14,13 @@ private_subnet_cidrs = ["10.0.10.0/24", "10.0.11.0/24"]
 # backend는 EC2가 아니라 Fargate 서비스다 (KAN-165). 태스크 크기(ARM64 0.25 vCPU / 1 GB, KAN-381)는 환경 공통이라 모듈 기본값이다.
 db_instance_class = "db.t4g.micro"
 
-# AI 추론 호스트 (KAN-36). c7i.large(vCPU 2, 메모리 4GiB)다 (KAN-370). Whisper를 파인튜닝 small(OpenVINO int8 QAT)로
-# 바꾸면서 c7i.xlarge에서 내렸다. KAN-364 c7i.large 실측(실발화 100건)은 model p50 3.52초, p95 4.29초, 프로세스 RSS 합계
-# 최대 2.62GiB다. 이전 Whisper large-v3 이미지(RSS 4.82GiB)는 이 타입에 들어가지 않으므로, 모델 태그를 되돌릴 때는 이 값도
-# c7i.xlarge로 함께 되돌린다 (ai/README.md "MFA 상주화와 OpenVINO int8"의 롤백).
-ai_instance_type = "c7i.large"
+# AI 추론 호스트 (KAN-36). t3.small(vCPU 2, 메모리 2GiB)이다 (KAN-383). Whisper를 작은 인식 모델 Zipformer로 바꾸면서
+# c7i.large에서 내렸다. 2026-12-26 t3.small 실측(실발화 120건, Docker 없이)은 1건 p50 1.43초, p95 1.68초, 프로세스 RSS 합계
+# 최대 1,152MiB다. T3는 기본이 unlimited라 크레딧이 떨어져도 느려지지 않고 초과분이 과금된다. 1건이 약 0.05크레딧이고
+# 시간당 24크레딧이 쌓이므로 시간당 약 480건까지는 추가 요금이 없다. 메모리가 부족하면 t3.medium으로 올린다.
+# Whisper 이미지(7860a53, RSS 2.62GiB)는 이 타입에 들어가지 않으므로, 모델을 되돌릴 때는 이 값부터 c7i.large로 되돌린다
+# (ai/README.md "MFA 상주화와 Zipformer 전사"의 롤백).
+ai_instance_type = "t3.small"
 # AI 호스트 AMI (KAN-246). AL2023 x86_64이고, 아래 값은 al2023-ami-2023.12.20260930.0-kernel-6.18-x86_64(맨 AL2023)다.
 # 월 1회 최신 값으로 바꾼다 - 바꾸면 인스턴스가 무중단으로 교체된다 (docs/ops/ai-host.md "AMI 갱신과 무중단 교체 (KAN-246)").
 # ai-ami 파이프라인이 구운 사전 적재 AMI(KAN-285, accentury-ai-host-<빌드 날짜>)는 넣지 않는다 - EBS 지연 로딩 때문에 부팅이
