@@ -10,7 +10,7 @@
 # 빌드 머신의 아키텍처로 한 번만 돈다 (KAN-381, --platform=$BUILDPLATFORM). 이미지는 amd64와 arm64를 함께 담는데
 # (scripts/push-images.sh) jar는 아키텍처와 무관하므로, Gradle을 QEMU로 arm64 흉내까지 내며 두 번 돌릴 이유가 없다.
 # 고정한 digest는 두 아키텍처를 다 담은 인덱스라(2026-12-16 확인) 어느 빌드 머신에서도 같은 판이 선택된다.
-FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk@sha256:eb239215d8ac266fa3bee3a79b24274dcfb53ce7e762d24d2147685435b1aaec AS build
+FROM --platform=$BUILDPLATFORM eclipse-temurin:25-jdk@sha256:a3004be8af9de358fb952d3535a3c3475d16d32430b9dff29f91a6fb8f9c8677 AS build
 WORKDIR /workspace
 
 # 래퍼와 빌드 스크립트를 먼저 복사한다 - 소스만 바뀐 재빌드가 Gradle **배포본** 내려받기
@@ -34,7 +34,7 @@ RUN --mount=type=cache,target=/root/.gradle \
 # JRE는 Temurin 25.0.5.1+2 이상이어야 한다. CVE-2026-114938(java4shell)을 고친 첫 판이므로 digest를
 # 이보다 옛 판으로 되돌리지 않는다 (KAN-365). 이 digest도 amd64와 arm64를 함께 담은 인덱스라, 이 스테이지는
 # 대상 아키텍처마다 자기 판을 고른다 (KAN-381).
-FROM eclipse-temurin:25-jre@sha256:9d77fb5aea608a432ba5d27f56955e785b8f7f2f646672f702d1c662d4de556c AS runtime
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a AS runtime
 
 # 비루트 실행 (NFR-SC-04) - 컨테이너가 뚫려도 호스트 권한으로 번지지 않게 한다.
 RUN groupadd --system --gid 10001 accentury \
