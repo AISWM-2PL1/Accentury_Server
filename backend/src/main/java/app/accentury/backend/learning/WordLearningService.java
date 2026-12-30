@@ -39,7 +39,8 @@ import java.util.stream.Collectors;
  * 시각은 마이크로초로 자른다 - 열이 {@code timestamp(6)}라 나노초가 있는 플랫폼(Linux)에서는 메모리의 값과 DB에서 다시
  * 읽은 값이 달라져 "완료 재호출은 같은 본문"(§3.16)이 깨진다 (Codex 리뷰 P2).
  * <p>
- * 세트가 처음 완료로 바뀌면 커밋 뒤에 그날 출석을 남긴다 ({@link LearningAttendance}, KAN-286).
+ * 세트가 처음 완료로 바뀌면 커밋 뒤에 그날 출석을 남기고({@link LearningAttendance}, KAN-286) 학습 점수를 적립한다
+ * ({@link LearningPoints}, KAN-386).
  * <p>
  * 로그에는 시도 id, 세트 id, 문항 id만 남긴다 - 고른 보기와 정오는 남기지 않는다 (§2.6의 취지).
  */
@@ -56,11 +57,12 @@ public class WordLearningService {
     private final TransactionTemplate transactionTemplate;
     private final RateLimits rateLimits;
     private final LearningAttendance attendance;
+    private final LearningPoints points;
 
     public WordLearningService(WordLearningRegistry registry, AppUserRepository users,
                                WordSetAttemptRepository attempts, WordAttemptAnswerRepository answers,
                                WordWrongAnswerRepository wrongAnswers, TransactionTemplate transactionTemplate,
-                               RateLimits rateLimits, LearningAttendance attendance) {
+                               RateLimits rateLimits, LearningAttendance attendance, LearningPoints points) {
         this.registry = registry;
         this.users = users;
         this.attempts = attempts;
@@ -69,6 +71,7 @@ public class WordLearningService {
         this.transactionTemplate = transactionTemplate;
         this.rateLimits = rateLimits;
         this.attendance = attendance;
+        this.points = points;
     }
 
     /** 세트 상세 (W-2, W-3) - 정답과 해설 없음. 없는 세트는 404. */
@@ -179,6 +182,7 @@ public class WordLearningService {
         if (completed.transitioned()) {
             log.info("단어 학습 세트 완료 attemptId={} setId={}", attemptId, completed.response().setId());
             recordAttendance(user.id(), attemptId, completed.response().completedAt());
+            settlePoints(user.id(), attemptId);
         }
         return completed.response();
     }
@@ -195,6 +199,18 @@ public class WordLearningService {
             attendance.record(userId, completedAt);
         } catch (RuntimeException e) {
             log.warn("출석 기록 실패 attemptId={}", attemptId, e);
+        }
+    }
+
+    /**
+     * 완료 커밋 뒤의 학습 점수 적립 (KAN-386) - 출석과 같은 이유로 완료 트랜잭션 밖이다. 이 세트의 오늘 적립과, 이 완료로
+     * 구간이 완주됐으면 보너스가 쌓인다. 실패해도 완료 응답은 그대로다 - 구간 요약 조회나 전체 대조가 다시 맞춘다.
+     */
+    private void settlePoints(UUID userId, String attemptId) {
+        try {
+            points.settle(userId);
+        } catch (RuntimeException e) {
+            log.warn("학습 점수 적립 실패 attemptId={}", attemptId, e);
         }
     }
 

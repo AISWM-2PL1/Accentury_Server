@@ -89,6 +89,11 @@ public class RateLimits {
          */
         INTONATION_UPLOAD_IP("ip"),
         /**
+         * 전국 순위 조회와 별명 다시 뽑기 - 계정당, 한 통 (§2.5, §3.23, KAN-387). 조회마다 순위를 다시 계산하므로 한 계정의
+         * 연속 호출을 끊는다. 정상은 화면을 열거나 새로 고칠 때 한 번이다.
+         */
+        LEADERBOARD("user"),
+        /**
          * 사투리 번역 요청 - 계정당 (§2.5, KAN-322). 한 계정의 연속 호출이 프로젝트 몫 Gemini RPM 15를 채워 다른 사용자의 429가
          * 되는 것을 막는다. 다른 축처럼 태스크 수만큼 풀리므로 하루 총량은 이 축이 아니라 DB에서 세는 호출 수 상한(translation_quota)이 맡는다.
          */
@@ -162,6 +167,7 @@ public class RateLimits {
                 Map.entry(Scope.WORD_LEARNING, properties.learning().rateLimitPerMinute()),
                 Map.entry(Scope.INTONATION_LEARNING, properties.learning().intonationRateLimitPerMinute()),
                 Map.entry(Scope.INTONATION_UPLOAD_IP, properties.learning().intonationIpRateLimitPerMinute()),
+                Map.entry(Scope.LEADERBOARD, AccenturyProperties.Learning.LEADERBOARD_RATE_LIMIT_PER_MINUTE),
                 Map.entry(Scope.TRANSLATION, properties.translation().rateLimitPerMinute()),
                 Map.entry(Scope.TRANSLATION_REPORT, AccenturyProperties.Translation.REPORT_RATE_LIMIT_PER_MINUTE),
                 Map.entry(Scope.TRANSLATION_REPORT_IP,

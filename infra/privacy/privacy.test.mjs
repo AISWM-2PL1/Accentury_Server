@@ -166,6 +166,9 @@ test('1항 표의 보유 기간이 행마다 코드와 맞는다', () => {
     ['레벨테스트 최근 등급 (앱)', ['탈퇴'], 'KAN-268, V14__level_test_record.sql, LevelTestRecords.purge'],
     // 계정의 출석일은 하루 한 행으로 탈퇴까지 남는다 (KAN-286, V16).
     ['출석 기록 (앱)', ['탈퇴'], 'KAN-286, V16__learning_attendance.sql, LearningAttendance.purge'],
+    // 학습 점수의 적립, 완주 보너스, 총점과 순위표 별명은 계정에 탈퇴까지 남는다 (KAN-386 V24, KAN-387 V25).
+    ['학습 점수와 순위 (앱)', ['탈퇴'],
+      'KAN-386, KAN-387, V24__learning_points.sql, V25__leaderboard_alias.sql, LearningRecords.purge'],
     // 미완주 세션은 생성 30분 뒤 만료 정리(SessionService.java:133), 완주 세션은 완료 시점부터
     // 24시간(TestSession.java:140-157, CompletionService.java:169-175). 기준점이 둘이라 셋을 함께 본다.
     // 앱 세션이 계정에 붙으면서(KAN-223) 행 이름에서 「익명」을 뺐다 (KAN-240).
@@ -757,6 +760,8 @@ test('1항에 계정 절이 있고 수집 항목과 목적과 보유 기간을 �
   assert.ok(account.includes('가장 최근에 끝내신 테스트의 등급 한 건만 계정에 남으며'), '계정 절에 최근 등급의 예외가 없다');
   // 출석일도 계정에 쌓인다 (KAN-286, V16 learning_attendance).
   assert.ok(account.includes('출석하신 날짜도 계정에 쌓이며'), '계정 절에 출석 기록의 예외가 없다');
+  // 학습 점수와 순위표 별명도 계정에 쌓인다 (KAN-386 V24, KAN-387 V25).
+  assert.ok(account.includes('학습 점수와 순위표 별명도 계정에 쌓이며'), '계정 절에 학습 점수와 별명의 예외가 없다');
   assert.ok(account.includes('어느 세션이 어느 계정의 것인지를 남기지 않습니다'), '로그의 세션-계정 대응 미기록 문구가 없다');
 });
 
@@ -912,4 +917,98 @@ test('시행일 표기 두 자리가 방침 버전과 같고, prod 게시본이 
     assert.equal(stamped, version, '본문에 적힌 방침 버전이 메타와 다르다');
   }
   assert.equal(publishedVersion(rendered('prod')), version, 'prod 게시본의 방침 버전이 다르다');
+});
+
+// 학습 점수와 순위 (KAN-386, KAN-387).
+// 순위표는 이 서비스에서 한 이용자의 값이 다른 이용자에게 보이는 유일한 화면이다. 무엇이 보이고 무엇이 보이지
+// 않는지가 본문에서 빠지거나 코드와 어긋나면 거짓 고지가 되므로, 저장하는 열과 보이는 값과 한도를 코드에 묶는다.
+
+/** 마이그레이션 파일에서 표 하나의 열 이름을 순서대로 뽑는다 - 제약 줄은 뺀다. */
+function tableColumns(file, table) {
+  const sql = readFileSync(join(RESOURCES, 'db', 'migration', file), 'utf8');
+  const start = sql.indexOf(`create table ${table} (`);
+  assert.ok(start >= 0, `${file}에 ${table} 표가 없다`);
+  const body = sql.slice(start, sql.indexOf('\n);', start));
+  return body.split('\n').slice(1)
+    .map((line) => line.trim().split(/\s+/)[0])
+    .filter((word) => word && word !== 'constraint');
+}
+
+test('학습 점수와 순위 절이 있고 저장 항목이 표의 열과 맞는다 (KAN-386 V24, KAN-387 V25)', () => {
+  assert.ok(html.includes('<h3>학습 점수와 순위 (앱)</h3>'), '1항 아래 「학습 점수와 순위 (앱)」 절이 없다');
+  const points = section('<h3>학습 점수와 순위 (앱)</h3>', '<h3>테스트 세션</h3>').replace(/\s+/g, ' ');
+  // [파일, 표, 열, 본문의 항목 줄]. 열이 늘거나 줄면 열 대조가 먼저 깨진다 - 그때 본문의 항목 줄도 함께 고친다.
+  const tables = [
+    ['V24__learning_points.sql', 'learning_point_grant',
+      ['user_id', 'content_version', 'set_id', 'earned_on', 'level', 'stars', 'points', 'earned_at'],
+      '점수 적립 기록: 계정 식별자, 학습 콘텐츠 버전, 세트 식별자, 날짜, 구간, 별 수, 점수, 그 세트를 끝내신 시각'],
+    ['V24__learning_points.sql', 'learning_point_level_bonus', ['user_id', 'level', 'points', 'earned_at'],
+      '구간 완주 보너스: 계정 식별자, 구간, 점수, 그 구간의 세트를 모두 끝내신 시각'],
+    ['V24__learning_points.sql', 'learning_point_total', ['user_id', 'total_points', 'reached_at'],
+      '점수 합계: 계정 식별자, 총점, 그 총점에 이르신 시각'],
+    ['V25__leaderboard_alias.sql', 'leaderboard_alias',
+      ['user_id', 'alias', 'rerolled_on', 'reroll_count', 'created_at', 'updated_at'],
+      '순위표 별명: 계정 식별자, 별명, 별명을 다시 뽑으신 날짜와 그날 다시 뽑으신 횟수, 별명을 만든 시각과 마지막으로 바꾼 시각'],
+  ];
+  for (const [file, table, columns, line] of tables) {
+    assert.deepEqual(tableColumns(file, table), columns, `${table}의 열이 바뀌었다 - 방침의 항목 줄을 함께 고친다`);
+    assert.ok(points.includes(line), `학습 점수와 순위 절에 「${line}」이 없다`);
+  }
+  // 같은 세트의 적립은 하루 한 행이다 (기본 키가 계정, 발행본, 세트, 날짜).
+  assert.ok(points.includes('같은 세트는 하루에 한 건입니다'), '세트의 하루 한 건이 없다');
+  assert.ok(points.includes('날짜는 한국 시간 자정을 기준으로 나눕니다'), '날짜의 기준(한국 시간 자정)이 없다');
+  // 순위는 조회할 때 총점에서 계산한다 (Leaderboard.read) - 순위를 저장하는 표가 없다.
+  assert.ok(points.includes('순위는 조회하실 때마다 점수 합계에서 계산하며 따로 저장하지 않습니다'), '순위를 저장하지 않는다는 문장이 없다');
+  assert.ok(points.includes('탈퇴하실 때까지'), '보유 기간(탈퇴까지)이 없다');
+  // 탈퇴 트랜잭션이 적립과 총점과 별명을 지운다 (LearningRecords.purge) - 총점이 없으면 순위표에 없다.
+  assert.ok(points.includes('탈퇴하시면 지체 없이 파기하고 순위표에서도 바로 빠집니다'), '탈퇴하면 순위표에서 빠진다는 문장이 없다');
+  // 학습과 순위는 로그인한 계정만 쓴다 (@AuthenticatedUser의 기본이 게스트 403).
+  assert.ok(points.includes('로그인 없이 이용하신 경우와 게스트 계정에는 점수와 별명을 남기지 않습니다'), '게스트와 비로그인의 예외가 없다');
+  // 로그에는 계정 id와 건수만 남는다 (LearningPoints, LeaderboardAliases).
+  assert.ok(points.includes('서버 운영 로그에는 점수와 별명을 남기지 않습니다'), '로그에 점수와 별명을 남기지 않는다는 문장이 없다');
+});
+
+test('순위 화면에서 다른 이용자에게 보이는 값과 별명 규칙이 코드와 맞는다 (KAN-387, LeaderboardResponse)', () => {
+  const points = section('<h3>학습 점수와 순위 (앱)</h3>', '<h3>테스트 세션</h3>').replace(/\s+/g, ' ');
+  // 응답의 한 줄은 순위, 별명, 점수, 나인가뿐이다. 필드가 늘면 다른 이용자에게 보이는 값이 는 것이므로 본문을 함께 고친다.
+  const response = readFileSync(join(RESOURCES, '..', 'java', 'app', 'accentury', 'backend', 'learning',
+    'LeaderboardResponse.java'), 'utf8');
+  const entry = response.match(/record Entry\(([^)]*)\)/);
+  assert.ok(entry, 'LeaderboardResponse에 Entry 레코드가 없다');
+  assert.deepEqual(entry[1].split(',').map((field) => field.trim().split(/\s+/).pop()), ['rank', 'alias', 'points', 'me'],
+    '순위표 한 줄의 필드가 바뀌었다 - 다른 이용자에게 보이는 값의 고지를 함께 고친다');
+  assert.ok(points.includes('<strong>순위 화면에서는 별명과 점수와 순위가 로그인한 다른 이용자에게 보입니다.</strong>'),
+    '다른 이용자에게 보이는 값의 고지가 없거나 강조가 빠졌다');
+  for (const hidden of ['이름', '이메일', '닉네임과 프로필 이미지', '출신 지역', '계정 식별자']) {
+    assert.ok(points.includes(hidden), `보여 드리지 않는 값에 「${hidden}」이 없다`);
+  }
+  assert.ok(points.includes('계정 식별자는 보여 드리지 않습니다'), '보여 드리지 않는 값의 문장이 없다');
+  // 별명은 LeaderboardAliasWords의 낱말과 숫자를 난수로 잇는다 - 계정의 이름이나 닉네임을 읽지 않는다.
+  assert.ok(points.includes('서비스가 미리 정해 둔 낱말과 숫자를 무작위로 이어 지으며, 이름이나 계정 정보로 만들지 않습니다'),
+    '별명을 짓는 방법이 없다');
+  // 다시 뽑기의 하루 한도 - 숫자가 본문에 있으므로 상수와 묶는다.
+  const source = readFileSync(PROPERTIES, 'utf8');
+  const limit = source.match(/ALIAS_REROLL_DAILY_LIMIT = (\d+);/);
+  assert.ok(limit, 'AccenturyProperties에 ALIAS_REROLL_DAILY_LIMIT 상수가 없다');
+  assert.ok(points.includes(`별명을 직접 정하실 수는 없고 하루 ${limit[1]}번까지 다시 뽑으실 수 있습니다`),
+    `다시 뽑기 한도(하루 ${limit[1]}번)가 본문과 다르다`);
+  // 총점이 없는 계정은 총점 표에 행이 없어 순위표에 없다.
+  assert.ok(points.includes('점수가 없는 계정은 순위표에 나오지 않습니다'), '점수가 없는 계정의 처리가 없다');
+
+  const table = retentionRows();
+  assert.ok(table.has('학습 점수와 순위 (앱)'), '1항 표에 「학습 점수와 순위 (앱)」 행이 없다');
+  const row = section('<td>학습 점수와 순위 (앱)</td>', '<td>번역 기록 (앱)</td>').replace(/\s+/g, ' ');
+  assert.ok(row.includes('별명과 점수와 순위는 순위 화면에서 로그인한 다른 이용자에게 보임'), '1항 표의 행에 다른 이용자에게 보인다는 것이 없다');
+  assert.ok(row.includes('이름, 이메일, 로그인 닉네임은 보이지 않음'), '1항 표의 행에 보이지 않는 값이 없다');
+
+  // 2, 5, 12항.
+  const thirdParty = section('<h2>2. 개인정보의 제3자 제공', '<h2>3. 개인정보 처리의 위탁').replace(/\s+/g, ' ');
+  assert.ok(thirdParty.includes('앱의 순위 화면에서는 별명과 학습 점수와 순위가 로그인한 다른 이용자에게 보입니다'),
+    '2항에 순위 화면의 고지가 없다');
+  assert.ok(thirdParty.includes('이름과 이메일 같은 계정 정보는 함께 보이지 않습니다'), '2항에 함께 보이지 않는 값이 없다');
+  const disposal = section('<h2>5. 개인정보의 파기', '<h2>6. 정보주체의 권리').replace(/\s+/g, ' ');
+  assert.ok(disposal.includes('학습 점수와 순위표 별명: 탈퇴하실 때까지 보관하고, 탈퇴하시면 계정 정보와 함께 지체 없이 파기합니다'),
+    '5항에 학습 점수와 별명의 파기가 없다');
+  const consent = section('<h2>12. 동의를 받는 방식', '<h2>13. 개인정보 보호책임자').replace(/\s+/g, ' ');
+  assert.ok(consent.includes('학습 점수와 순위도 별도의 동의 화면 없이 이 방침으로 알려 드립니다'), '12항에 순위의 고지 방식이 없다');
 });

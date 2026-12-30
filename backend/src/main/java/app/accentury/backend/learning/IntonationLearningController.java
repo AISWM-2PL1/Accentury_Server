@@ -18,7 +18,8 @@ import java.time.YearMonth;
  * 억양 학습 콘텐츠 API (KAN-264, 명세서 §3.17) - 전부 계정 Access 토큰 필수다 ({@link AuthenticatedUser}, 없으면 401).
  * <p>
  * 조회뿐이라 요청 제한(§2.5)을 걸지 않는다. 응답은 계정 상태에 따라 달라지므로(KAN-268의 완료 표시와 추천) 캐시하지
- * 않는다. 학습 홈 상태(§3.20)와 홈 달력 시트의 월별 출석(KAN-314), 구간 요약(KAN-359)도 조회뿐이라 여기 둔다.
+ * 않는다. 학습 홈 상태(§3.20)와 홈 달력 시트의 월별 출석(KAN-314), 구간 요약(KAN-359)도 조회뿐이라 여기 둔다. 구간 요약만은
+ * 그 계정의 학습 점수 적립이 뒤처져 있을 때 그 자리에서 맞춘다 (KAN-386, {@link LearningProgress#levels}).
  */
 @RestController
 @RequestMapping("/v0/learning")
@@ -45,8 +46,8 @@ class IntonationLearningController {
     }
 
     /**
-     * 구간 요약 (KAN-359, §3.20) - 사투리 여행 지도. 구간마다 모은 별과 필요 별과 열림, 전체 별 합계, 별 경계값.
-     * 열림은 표시용이라 잠긴 구간의 시도 시작을 막지 않는다. 200 / 401 / 403 {@code AUTH_GUEST_NOT_ALLOWED}.
+     * 구간 요약 (KAN-359, §3.20) - 사투리 여행 지도. 구간마다 모은 별과 필요 별과 열림, 전체 별 합계, 별 경계값, 학습 점수
+     * 총점(KAN-386). 열림은 표시용이라 잠긴 구간의 시도 시작을 막지 않는다. 200 / 401 / 403 {@code AUTH_GUEST_NOT_ALLOWED}.
      */
     @GetMapping("/levels")
     ResponseEntity<LearningLevelsResponse> levels(@AuthenticatedUser AppUser user) {

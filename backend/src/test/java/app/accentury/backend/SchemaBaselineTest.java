@@ -84,7 +84,7 @@ class SchemaBaselineTest extends IntegrationTest {
     /**
      * 운영 마이그레이션은 재베이스라인 V1과 그 뒤의 새 번호뿐이어야 한다 - 옛 번호(V2~V12의 옛 내용)가 되살아나면
      * 재베이스라인 뒤의 기존 DB(baseline 1만 기록)에는 그것이 "적용 안 된 마이그레이션"으로 보여 기동 시 실행되고,
-     * 이미 있는 테이블을 다시 만들다 실패한다. V2는 재베이스라인 뒤 첫 새 마이그레이션(KAN-223 계정)이고 V3는 탈퇴의 FK 변경(KAN-241), V4는 활성 버전 감사의 caller_ip(KAN-244), V5는 7문항 정의 gn-2026.10.1 발행(KAN-260), V6는 음성 저장 동의와 대응표(KAN-269), V7은 단어 학습 스키마, V8은 단어 학습 발행본 wd-gn-2026.10.1(KAN-265), V9는 억양 학습 스키마, V10은 억양 학습 발행본 in-gn-2026.10.1(KAN-264), V11은 검수한 정의 gn-2026.10.2 발행(KAN-276), V12는 번역 기록의 대체 ID 대응표(KAN-266), V13은 억양 학습 채점 시도(KAN-267), V14는 레벨테스트 최근 등급 기록(KAN-268), V15는 gn-2026.10.2 음성 문항에 감정 톤(emotion)을 더한 제자리 UPDATE(KAN-282 - 행을 더하지 않는 유일한 발행 마이그레이션), V16은 출석일 기록(KAN-286), V17은 결과 화면 대기의 시작 시각(KAN-284), V18은 계정 provider의 GUEST 허용(KAN-329), V19는 번역 결과 신고(KAN-343), V20은 억양 학습 발행본 in-gn-2026.11.1이고 V21은 단어 학습 발행본 wd-gn-2026.11.1(KAN-345 - 앱 학습 구간 5개, 실사용 난이도 순), V22는 단어 답안의 시간 초과 허용(KAN-360 - choice_id null 허용), V23은 Refresh 토큰과 하루 한도 카운터의 DB 이관(KAN-382 - Redis 제거)이다.
+     * 이미 있는 테이블을 다시 만들다 실패한다. V2는 재베이스라인 뒤 첫 새 마이그레이션(KAN-223 계정)이고 V3는 탈퇴의 FK 변경(KAN-241), V4는 활성 버전 감사의 caller_ip(KAN-244), V5는 7문항 정의 gn-2026.10.1 발행(KAN-260), V6는 음성 저장 동의와 대응표(KAN-269), V7은 단어 학습 스키마, V8은 단어 학습 발행본 wd-gn-2026.10.1(KAN-265), V9는 억양 학습 스키마, V10은 억양 학습 발행본 in-gn-2026.10.1(KAN-264), V11은 검수한 정의 gn-2026.10.2 발행(KAN-276), V12는 번역 기록의 대체 ID 대응표(KAN-266), V13은 억양 학습 채점 시도(KAN-267), V14는 레벨테스트 최근 등급 기록(KAN-268), V15는 gn-2026.10.2 음성 문항에 감정 톤(emotion)을 더한 제자리 UPDATE(KAN-282 - 행을 더하지 않는 유일한 발행 마이그레이션), V16은 출석일 기록(KAN-286), V17은 결과 화면 대기의 시작 시각(KAN-284), V18은 계정 provider의 GUEST 허용(KAN-329), V19는 번역 결과 신고(KAN-343), V20은 억양 학습 발행본 in-gn-2026.11.1이고 V21은 단어 학습 발행본 wd-gn-2026.11.1(KAN-345 - 앱 학습 구간 5개, 실사용 난이도 순), V22는 단어 답안의 시간 초과 허용(KAN-360 - choice_id null 허용), V23은 Refresh 토큰과 하루 한도 카운터의 DB 이관(KAN-382 - Redis 제거), V24는 학습 점수의 적립 기록과 총점(KAN-386), V25는 순위표 별명과 순위 조회 색인(KAN-387)이다.
      * 테스트 픽스처(V899~)는 test 프로파일에만 있다. 새 마이그레이션을 더하면 이 목록도 함께 늘린다.
      */
     @Test
@@ -92,8 +92,8 @@ class SchemaBaselineTest extends IntegrationTest {
         List<String> versions = jdbc.queryForList(
                 "select version from flyway_schema_history where success order by installed_rank",
                 String.class);
-        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "899", "900", "901"), versions,
-                "운영 마이그레이션 V1~V23 뒤에는 테스트 픽스처(db/testdata)만 와야 한다");
+        assertEquals(List.of("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "899", "900", "901"), versions,
+                "운영 마이그레이션 V1~V25 뒤에는 테스트 픽스처(db/testdata)만 와야 한다");
     }
 
     /**
@@ -321,7 +321,15 @@ class SchemaBaselineTest extends IntegrationTest {
                 Map.entry("refresh_token", Set.of("pk_refresh_token", "ix_refresh_token_family",
                         "ix_refresh_token_user", "ix_refresh_token_expires_at")),
                 Map.entry("guest_issue_quota", Set.of("pk_guest_issue_quota", "ix_guest_issue_quota_expires_at")),
-                Map.entry("translation_quota", Set.of("pk_translation_quota", "ix_translation_quota_expires_at")));
+                Map.entry("translation_quota", Set.of("pk_translation_quota", "ix_translation_quota_expires_at")),
+                // KAN-386 학습 점수 (V24) - 세트의 하루 적립은 (계정, 발행본, 세트, 날짜), 완주 보너스는 (계정, 구간), 총점은
+                // 계정이 기본 키다. 대조와 탈퇴가 계정으로 찾는데 셋 다 기본 키가 계정으로 시작한다.
+                // ix_learning_point_total_rank는 KAN-387(V25)의 순위 조회 색인이다 (총점 내림차순, 닿은 시각, 계정).
+                Map.entry("learning_point_grant", Set.of("pk_learning_point_grant")),
+                Map.entry("learning_point_level_bonus", Set.of("pk_learning_point_level_bonus")),
+                Map.entry("learning_point_total", Set.of("pk_learning_point_total", "ix_learning_point_total_rank")),
+                // KAN-387 순위표 별명 (V25) - 계정당 한 행이고 별명도 유일하다 (겹치는 후보를 DB가 막는다).
+                Map.entry("leaderboard_alias", Set.of("pk_leaderboard_alias", "ux_leaderboard_alias_alias")));
 
         Map<String, Set<String>> actual = new TreeMap<>();
         jdbc.query("select tablename, indexname from pg_indexes"

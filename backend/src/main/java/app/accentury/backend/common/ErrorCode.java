@@ -103,6 +103,10 @@ public enum ErrorCode {
     LEARNING_ATTEMPT_INCOMPLETE(HttpStatus.UNPROCESSABLE_CONTENT, false, "아직 답하지 않은 문항이 있습니다."),
     LEARNING_COURSE_NOT_FOUND(HttpStatus.NOT_FOUND, false, "없는 억양 코스입니다."),
     LEARNING_CARD_NOT_FOUND(HttpStatus.NOT_FOUND, false, "없는 대사 카드입니다."),
+    // 순위표 별명 다시 뽑기의 하루 한도다 (§3.23, KAN-387). 내일이 되어야 풀리므로 retryable=false이고 Retry-After도 없다 -
+    // TRANSLATION_DAILY_LIMIT_EXCEEDED와 같은 취급이다. 메시지에 횟수를 적지 않아 한도를 바꿔도 문구는 그대로다.
+    LEARNING_ALIAS_LIMIT_EXCEEDED(HttpStatus.TOO_MANY_REQUESTS, false,
+            "오늘은 별명을 더 바꿀 수 없습니다. 내일 다시 시도해 주세요."),
 
     // === TRANSLATION_* : 사투리 텍스트 번역 (§3.18, KAN-266) ===
     // 길이 초과와 번역 불가는 같은 입력으로 다시 보내도 결과가 같아 retryable=false다. 번역 불가의 메시지는 화면 문구

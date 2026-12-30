@@ -104,23 +104,27 @@ public interface IntonationAttemptRepository extends JpaRepository<IntonationAtt
      * 진도와 세트 점수 (KAN-268, KAN-359, §3.17) - 이 계정이 이 발행본에서 채점을 {@code COMPLETED}로 마친 시도의 카드와
      * 변환 점수. 시도마다 한 행이다 - 카드 완료는 행이 하나라도 있으면이고(점수와 무관, 2026-10-11 결정), 카드별 최고
      * 점수는 호출부가 {@link LearningStars#best}로 접는다 (최고 기록 유지 규칙을 SQL에 두지 않는다). 실패와 처리 중 시도는
-     * 나오지 않는다. (user_id, content_version, card_id, created_at) 인덱스를 탄다.
+     * 나오지 않는다. (user_id, content_version, card_id, created_at) 인덱스를 탄다. 채점이 끝난 시각은 학습 점수(KAN-386)가
+     * 날짜별 적립을 가르는 데 쓴다 ({@link LearningPointPolicy}).
      */
     @Query("""
-            select a.cardId as cardId, a.score as score from IntonationAttempt a
+            select a.cardId as cardId, a.score as score, a.finishedAt as finishedAt from IntonationAttempt a
              where a.userId = :userId and a.contentVersion = :contentVersion
                    and a.status = app.accentury.backend.analysis.AnalysisJobStatus.COMPLETED
             """)
     List<CardScore> findCompletedCardScores(@Param("userId") UUID userId,
                                             @Param("contentVersion") String contentVersion);
 
-    /** 채점을 마친 시도 하나의 카드와 변환 점수 - 인터페이스 프로젝션이다. */
+    /** 채점을 마친 시도 하나의 카드와 변환 점수와 끝난 시각 - 인터페이스 프로젝션이다. */
     interface CardScore {
 
         String getCardId();
 
         /** 변환 점수 (0~100) - 채점 완료 전이가 늘 채우지만 컬럼이 null을 허용해 타입은 nullable이다. */
         @Nullable Integer getScore();
+
+        /** 채점이 끝난 시각 - 채점 완료 전이가 늘 채우지만 컬럼이 null을 허용해 타입은 nullable이다. */
+        @Nullable Instant getFinishedAt();
     }
 
     /**
