@@ -10,10 +10,13 @@ import java.util.List;
  * 시작을 막지 않는다.
  *
  * @param totalStars     현재 발행본 전체에서 모은 별 - 구간별 {@code collectedStars}의 합이자 두 목록의 {@code stars} 합
+ * @param totalPoints    계정의 학습 점수 총점 (KAN-386) - 별과 달리 저장된 누적 값이고 발행본이 바뀌어도 줄지 않는다.
+ *                       조회가 뒤처진 적립을 맞춘 뒤의 값이다 ({@link LearningPoints#settle})
  * @param starThresholds 별 경계값 ({@link LearningStars#THRESHOLDS}) - 앱이 결과 화면의 「이번 스탬프」 별을 그리는 데 쓴다
  * @param levels         구간 - level 오름차순
  */
-public record LearningLevelsResponse(int totalStars, List<Integer> starThresholds, List<Level> levels) {
+public record LearningLevelsResponse(int totalStars, int totalPoints, List<Integer> starThresholds,
+                                     List<Level> levels) {
 
     /**
      * 구간 하나.

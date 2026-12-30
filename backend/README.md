@@ -1,7 +1,7 @@
 # backend
 
 Spring Boot 4.1 (Java 25) + PostgreSQL 16. 앱과 웹이 부르는 레벨테스트 API(세션, 업로드, 결과, 후기)와
-AI 서버 호출, 앱 전용 계정 API(소셜 로그인, 추가 정보, 탈퇴)와 학습 API(단어, 억양, 진도와 홈, 별과 구간 열림), 번역 API,
+AI 서버 호출, 앱 전용 계정 API(소셜 로그인, 추가 정보, 탈퇴)와 학습 API(단어, 억양, 진도와 홈, 별과 구간 열림, 학습 점수), 번역 API,
 관리자 API(`/admin/v0`)를 맡는다. Refresh 토큰과 하루 한도 카운터도 PostgreSQL 표다. API 정본은 Notion
 "App-Backend API 명세서"이고, 인프라와 배포는 [`infra/README.md`](../infra/README.md)가 정본이다.
 
@@ -79,6 +79,7 @@ AI 서버로 보내므로 `accentury.analysis.ai-base-url`과 `accentury.analysi
 | `V21__wd_gn_2026_11_1_app_curriculum.sql` | 단어 학습 발행본 wd-gn-2026.11.1, 앱 학습 구간 5개 x 세트 4개 x 문항 3개 |
 | `V22__word_attempt_answer_timeout.sql` | 단어 답안의 보기 null 허용, 시간 초과 답안 |
 | `V23__refresh_token_and_quota.sql` | Refresh 토큰, 게스트 발급 하루 상한, 번역 일일 한도 카운터 표 |
+| `V24__learning_points.sql` | 학습 점수의 세트 하루 적립, 구간 완주 보너스, 계정 총점 |
 
 | 상황 | 하는 일 |
 | --- | --- |
@@ -101,6 +102,11 @@ AI 서버로 보내므로 `accentury.analysis.ai-base-url`과 `accentury.analysi
   포인터가 없다. 서버가 발행 시각이 가장 늦은 행을 쓴다. 그래서 새 학습 발행본은 배포만으로 바뀌고, 앞선
   발행본의 진도와 별은 목록과 구간 요약에서 빠진다 (기록은 남는다). 별과 세트 점수는 저장하지 않고 조회 때
   시도 기록에서 계산하며, 별 구간과 필요 별 같은 정책 값은 `LearningStars` 한 곳에 있다.
+- 학습 점수는 별과 달리 저장한다. 전국 순위에 쓰는 누적 점수라 발행본이 바뀌어도 받은 점수가 남는다. 세트를 마치면
+  구간 번호 x 10 x 별 수를 하루에 한 번, 구간의 세트를 모두 완료하면 구간 번호 x 100을 한 번 받는다. 적립은 더하지 않고
+  시도 기록에서 다시 계산해 저장된 값보다 클 때만 쓴다. 세트 완료와 억양 채점 완료의 커밋 뒤, 그리고 구간 요약 조회 때
+  그 계정의 적립을 맞추고, 기동 3분 뒤와 그 뒤 하루 한 번 완료 기록이 있는 모든 계정을 대조해 지난 기록의 소급과 빠진
+  적립을 채운다. 숫자와 규칙은 `LearningPointPolicy` 한 곳에 있고, 숫자를 올리면 다음 대조가 지난 날짜의 적립도 올린다.
 - 학습 발행본의 `level`은 앱 학습 탭의 구간 번호(1부터 5)다. 구간 1이 가장 쉽고 구간 안에서는 `seq`가 클수록
   어렵다. 순서의 근거는 레벨테스트 실사용 기록의 문항별 집계(`tools/content/item_difficulty.py`가 만든
   `difficulty_gn_2026_11.json`)이고, 문항별 배치는 `tools/content/curriculum_gn_2026_11.md`에 있다. 첫 발행본

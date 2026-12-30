@@ -34,7 +34,8 @@ import java.util.UUID;
  * 0행으로 버려진다.
  * <p>
  * 성공 전이가 커밋되면 그 계정의 그날 출석을 남긴다 ({@link LearningAttendance}, KAN-286). 날짜는 업로드가 아니라 채점이
- * 끝난 시각이다.
+ * 끝난 시각이다. 이어서 학습 점수를 적립한다 ({@link LearningPoints}, KAN-386) - 코스의 카드가 그날 모두 채점됐을 때
+ * 점수가 쌓이므로 카드 한 장의 완료는 대개 아무것도 쓰지 않는다.
  * <p>
  * 로그에는 시도 id만 남긴다. 점수와 어절 글자는 남기지 않는다 (§2.6).
  */
@@ -49,16 +50,19 @@ public class IntonationAttemptLedger implements LearningAnalysisSink {
     private final ObjectProvider<LearningVoiceStore> voices;
     private final TransactionTemplate transactionTemplate;
     private final LearningAttendance attendance;
+    private final LearningPoints points;
 
     IntonationAttemptLedger(IntonationAttemptRepository attempts, IntonationScoring scoring,
                             ObjectMapper objectMapper, ObjectProvider<LearningVoiceStore> voices,
-                            TransactionTemplate transactionTemplate, LearningAttendance attendance) {
+                            TransactionTemplate transactionTemplate, LearningAttendance attendance,
+                            LearningPoints points) {
         this.attempts = attempts;
         this.scoring = scoring;
         this.objectMapper = objectMapper;
         this.voices = voices;
         this.transactionTemplate = transactionTemplate;
         this.attendance = attendance;
+        this.points = points;
     }
 
     @Override
@@ -68,8 +72,8 @@ public class IntonationAttemptLedger implements LearningAnalysisSink {
     }
 
     /**
-     * 출석은 전이 트랜잭션이 커밋된 뒤에 남긴다 - 그래서 이 메서드만 선언적 트랜잭션 대신 {@link TransactionTemplate}을 쓴다.
-     * 커밋 뒤 콜백(afterCommit)에서 쓰면 이미 끝난 트랜잭션의 커넥션에 묶여 커밋되지 않는다.
+     * 출석과 학습 점수는 전이 트랜잭션이 커밋된 뒤에 남긴다 - 그래서 이 메서드만 선언적 트랜잭션 대신
+     * {@link TransactionTemplate}을 쓴다. 커밋 뒤 콜백(afterCommit)에서 쓰면 이미 끝난 트랜잭션의 커넥션에 묶여 커밋되지 않는다.
      */
     @Override
     public boolean complete(String jobId, AiAnalysisClient.Completed completed) {
@@ -89,6 +93,7 @@ public class IntonationAttemptLedger implements LearningAnalysisSink {
         }
         log.info("학습 채점 완료 attemptId={} modelVersion={}", jobId, completed.modelVersion());
         recordAttendance(owner.get(), jobId, finishedAt);
+        settlePoints(owner.get(), jobId);
         return true;
     }
 
@@ -98,6 +103,18 @@ public class IntonationAttemptLedger implements LearningAnalysisSink {
             attendance.record(userId, finishedAt);
         } catch (RuntimeException e) {
             log.warn("출석 기록 실패 attemptId={}", jobId, e);
+        }
+    }
+
+    /**
+     * 실패해도 채점 결과는 이미 커밋됐다 - 폴링은 결과를 그대로 받고, 빠진 점수는 구간 요약 조회나 전체 대조가 다시 맞춘다
+     * ({@link LearningPoints}).
+     */
+    private void settlePoints(UUID userId, String jobId) {
+        try {
+            points.settle(userId);
+        } catch (RuntimeException e) {
+            log.warn("학습 점수 적립 실패 attemptId={}", jobId, e);
         }
     }
 

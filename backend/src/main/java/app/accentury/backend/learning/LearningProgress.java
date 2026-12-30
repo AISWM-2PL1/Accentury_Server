@@ -1,9 +1,14 @@
 package app.accentury.backend.learning;
 
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -39,10 +44,15 @@ import java.util.function.ToIntFunction;
  * 열린다({@link #levels}). 숫자와 규칙은 {@link LearningStars}에만 있고 여기는 기록을 모아 넘길 뿐이다. 발행본이 바뀌면
  * 별은 0부터다. 열림은 표시용이라 시도 시작을 막지 않는다.
  * <p>
+ * <b>학습 점수는 다르다 (KAN-386).</b> 전국 순위에 쓰는 누적 점수라 저장하고({@link LearningPoints}), 구간 요약이 총점을
+ * 함께 싣는다. 요약은 그 계정의 적립을 시도 기록에 맞춘 뒤의 총점을 준다 - 그래서 요약만은 읽기 전용이 아닐 수 있다.
+ * <p>
  * 추천 규칙은 {@link #recommend}에 있다. 기준 레벨은 계정의 최근 등급({@link LevelTestRecords})이다.
  */
 @Service
 public class LearningProgress {
+
+    private static final Logger log = LoggerFactory.getLogger(LearningProgress.class);
 
     private final IntonationLearningRegistry intonationRegistry;
     private final WordLearningRegistry wordRegistry;
@@ -50,16 +60,24 @@ public class LearningProgress {
     private final WordSetAttemptRepository wordAttempts;
     private final LevelTestRecords levelTestRecords;
     private final LearningAttendance attendance;
+    private final LearningPoints points;
+    /** 구간 요약의 읽기 - 억양 시도와 단어 시도를 같은 스냅샷에서 센다 ({@link #levels}). */
+    private final TransactionTemplate levelSnapshot;
 
     LearningProgress(IntonationLearningRegistry intonationRegistry, WordLearningRegistry wordRegistry,
                      IntonationAttemptRepository intonationAttempts, WordSetAttemptRepository wordAttempts,
-                     LevelTestRecords levelTestRecords, LearningAttendance attendance) {
+                     LevelTestRecords levelTestRecords, LearningAttendance attendance, LearningPoints points,
+                     PlatformTransactionManager transactionManager) {
         this.intonationRegistry = intonationRegistry;
         this.wordRegistry = wordRegistry;
         this.intonationAttempts = intonationAttempts;
         this.wordAttempts = wordAttempts;
         this.levelTestRecords = levelTestRecords;
         this.attendance = attendance;
+        this.points = points;
+        this.levelSnapshot = new TransactionTemplate(transactionManager);
+        this.levelSnapshot.setReadOnly(true);
+        this.levelSnapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
 
     /** 코스 목록 (A-1) - 완료 표시와 추천을 채운다. */
@@ -188,9 +206,29 @@ public class LearningProgress {
      * 두 목록({@link #courses}, {@link #wordSets})을 그대로 만들어 구간으로 접는다 - 같은 계산 경로라 요약과 목록의 값이
      * 어긋나지 않는다. 추천은 쓰지 않으므로 등급을 읽지 않는다 (열림은 별만 본다, 등급과 무관). 억양 시도와 단어 시도를
      * REPEATABLE READ 읽기 트랜잭션 하나로 묶어 같은 스냅샷에서 센다 ({@link #attendance}와 같은 이유).
+     * <p>
+     * <b>학습 점수 총점은 뒤처진 적립을 맞춘 뒤의 값이다 (KAN-386).</b> 억양 채점 결과가 폴링에 보이는 순간이 완료 커밋 뒤의
+     * 적립보다 조금 빠를 수 있어, 앱이 결과를 받자마자 요약을 읽으면 이번 점수가 빠져 보인다. 그래서 읽기 트랜잭션을 열기
+     * 전에 이 계정의 적립을 시도 기록에 맞춘다 ({@link LearningPoints#settle}) - 빠진 것이 없으면 읽기만 하고, 있으면 그
+     * 자리에서 쓴다. 읽기 전용 트랜잭션 안에서는 쓸 수 없어 선언적 트랜잭션 대신 {@link TransactionTemplate}으로 읽기만 묶는다.
      */
-    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     LearningLevelsResponse levels(UUID userId) {
+        int totalPoints = settledPoints(userId);
+        return Objects.requireNonNull(levelSnapshot.execute(tx -> levelSummary(userId, totalPoints)));
+    }
+
+    /** 맞추기가 실패해도 요약은 준다 - 지도는 별로 그리고, 총점은 저장된 값으로 둔다. 다음 조회나 전체 대조가 다시 맞춘다. */
+    private int settledPoints(UUID userId) {
+        try {
+            return points.settle(userId);
+        } catch (RuntimeException e) {
+            log.warn("구간 요약의 학습 점수 대조 실패 - 저장된 총점을 준다 userId={} ({})", userId,
+                    e.getClass().getSimpleName());
+            return points.total(userId);
+        }
+    }
+
+    private LearningLevelsResponse levelSummary(UUID userId, int totalPoints) {
         Map<Integer, LevelTally> byLevel = new TreeMap<>();
         for (IntonationCourseListResponse.Summary course : courses(userId, null).courses()) {
             byLevel.computeIfAbsent(course.level(), level -> new LevelTally()).add(course.completed(), course.stars());
@@ -209,7 +247,7 @@ public class LearningProgress {
             totalStars += tally.stars;
             unlocked = LearningStars.unlocksNext(tally.stars, tally.setCount);
         }
-        return new LearningLevelsResponse(totalStars, LearningStars.THRESHOLDS, List.copyOf(levels));
+        return new LearningLevelsResponse(totalStars, totalPoints, LearningStars.THRESHOLDS, List.copyOf(levels));
     }
 
     /** 구간 하나의 합계 - 억양 코스와 단어 세트를 함께 센다. */
