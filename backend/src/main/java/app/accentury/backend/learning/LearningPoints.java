@@ -40,6 +40,9 @@ import java.util.UUID;
  * 총점을 서로의 적립을 본 뒤에 다시 더한다. 잠금 순서(계정 -> 적립 표)가 탈퇴와 같아 교착이 없다. 시도 기록은 잠금 없이 먼저
  * 읽는다 - 그 사이 다른 적립이 앞서가도 쓰기가 "더 클 때만"이라 값이 내려가지 않고, 총점은 잠금 아래에서 적립 표를 다시 더한다.
  * <p>
+ * <b>총점이 생기는 계정에는 순위표 별명도 같은 트랜잭션에서 만든다 (KAN-387).</b> 순위표({@link Leaderboard})는 총점이 있는
+ * 계정을 별명으로 보여 주므로, 점수가 있는데 별명이 없는 계정이 생기지 않게 한다 ({@link LeaderboardAliases#ensure}).
+ * <p>
  * 로그에는 계정 id와 건수만 남기고 점수는 남기지 않는다.
  */
 @Component
@@ -61,17 +64,20 @@ public class LearningPoints {
     private final IntonationAttemptRepository intonationAttempts;
     private final WordSetAttemptRepository wordAttempts;
     private final AppUserRepository users;
+    private final LeaderboardAliases aliases;
     private final JdbcClient jdbc;
     private final TransactionTemplate transactionTemplate;
 
     LearningPoints(IntonationLearningRegistry intonationRegistry, WordLearningRegistry wordRegistry,
                    IntonationAttemptRepository intonationAttempts, WordSetAttemptRepository wordAttempts,
-                   AppUserRepository users, JdbcClient jdbc, TransactionTemplate transactionTemplate) {
+                   AppUserRepository users, LeaderboardAliases aliases, JdbcClient jdbc,
+                   TransactionTemplate transactionTemplate) {
         this.intonationRegistry = intonationRegistry;
         this.wordRegistry = wordRegistry;
         this.intonationAttempts = intonationAttempts;
         this.wordAttempts = wordAttempts;
         this.users = users;
+        this.aliases = aliases;
         this.jdbc = jdbc;
         this.transactionTemplate = transactionTemplate;
     }
@@ -106,7 +112,15 @@ public class LearningPoints {
             }
             grants.forEach(grant -> upsert(userId, grant));
             bonuses.forEach(bonus -> insert(userId, bonus));
-            return refreshTotal(userId);
+            int refreshed = refreshTotal(userId);
+            // 총점이 생겼으니 순위표에 보일 별명도 있어야 한다 - 이미 있으면 그대로 둔다 (KAN-387). 후보가 계속 겹쳐 짓지
+            // 못해도 적립은 커밋한다 - 점수가 별명 때문에 막히면 안 되고, 별명은 전체 대조나 순위 조회가 다시 만든다.
+            try {
+                aliases.ensure(userId);
+            } catch (IllegalStateException e) {
+                log.warn("순위표 별명을 만들지 못했다 - 전체 대조가 다시 만든다 userId={}", userId);
+            }
+            return refreshed;
         });
         if (total == null) {
             return new Settlement(0, false);

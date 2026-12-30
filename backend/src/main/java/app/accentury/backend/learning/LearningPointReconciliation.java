@@ -17,6 +17,9 @@ import java.util.concurrent.TimeUnit;
  * DB 오류)을 다음 실행에서 채운다. 다시 계산해 맞추는 것이라 여러 번 돌려도 결과가 같고, 태스크가 여럿이어도 계정 행 잠금이 줄
  * 세운다. 새 API를 두지 않고 스스로 돈다 - 배포만으로 소급이 끝난다.
  * <p>
+ * 끝에 총점은 있는데 순위표 별명이 없는 계정을 찾아 별명을 만든다 (KAN-387, {@link LeaderboardAliases#fillMissing}). 적립이
+ * 별명과 같은 트랜잭션에서 쓰이므로 평소에는 할 일이 없고, 어긋난 계정이 순위표에서 계속 빠져 있지 않게 하는 안전망이다.
+ * <p>
  * 계정 하나의 실패는 그 계정만 건너뛴다 - 여기서 멈추면 같은 계정이 계속 실패하는 동안 그 뒤의 계정이 영영 맞춰지지 않는다.
  * 그 계정은 다음 실행이나 그 계정의 다음 완료, 구간 요약 조회가 다시 본다.
  */
@@ -26,9 +29,11 @@ class LearningPointReconciliation {
     private static final Logger log = LoggerFactory.getLogger(LearningPointReconciliation.class);
 
     private final LearningPoints points;
+    private final LeaderboardAliases aliases;
 
-    LearningPointReconciliation(LearningPoints points) {
+    LearningPointReconciliation(LearningPoints points, LeaderboardAliases aliases) {
         this.points = points;
+        this.aliases = aliases;
     }
 
     /**
@@ -62,6 +67,19 @@ class LearningPointReconciliation {
             log.info("학습 점수 대조 - 완료 기록이 있는 계정 {}개 가운데 {}개의 적립을 맞췄다 (실패 {}개)",
                     learners.size(), changed, failed);
         }
+        fillMissingAliases();
         return changed;
+    }
+
+    /** 별명 채우기의 실패는 대조의 결과를 바꾸지 않는다 - 다음 실행이 다시 본다. */
+    private void fillMissingAliases() {
+        try {
+            int filled = aliases.fillMissing();
+            if (filled > 0) {
+                log.info("순위표 별명 채움 - 총점은 있는데 별명이 없던 계정 {}개", filled);
+            }
+        } catch (RuntimeException e) {
+            log.warn("순위표 별명 채우기 실패 ({})", e.getClass().getSimpleName());
+        }
     }
 }

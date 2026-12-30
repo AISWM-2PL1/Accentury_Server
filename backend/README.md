@@ -1,7 +1,7 @@
 # backend
 
 Spring Boot 4.1 (Java 25) + PostgreSQL 16. 앱과 웹이 부르는 레벨테스트 API(세션, 업로드, 결과, 후기)와
-AI 서버 호출, 앱 전용 계정 API(소셜 로그인, 추가 정보, 탈퇴)와 학습 API(단어, 억양, 진도와 홈, 별과 구간 열림, 학습 점수), 번역 API,
+AI 서버 호출, 앱 전용 계정 API(소셜 로그인, 추가 정보, 탈퇴)와 학습 API(단어, 억양, 진도와 홈, 별과 구간 열림, 학습 점수와 전국 순위), 번역 API,
 관리자 API(`/admin/v0`)를 맡는다. Refresh 토큰과 하루 한도 카운터도 PostgreSQL 표다. API 정본은 Notion
 "App-Backend API 명세서"이고, 인프라와 배포는 [`infra/README.md`](../infra/README.md)가 정본이다.
 
@@ -80,6 +80,7 @@ AI 서버로 보내므로 `accentury.analysis.ai-base-url`과 `accentury.analysi
 | `V22__word_attempt_answer_timeout.sql` | 단어 답안의 보기 null 허용, 시간 초과 답안 |
 | `V23__refresh_token_and_quota.sql` | Refresh 토큰, 게스트 발급 하루 상한, 번역 일일 한도 카운터 표 |
 | `V24__learning_points.sql` | 학습 점수의 세트 하루 적립, 구간 완주 보너스, 계정 총점 |
+| `V25__leaderboard_alias.sql` | 순위표에 보이는 계정의 자동 별명, 순위 조회용 색인 |
 
 | 상황 | 하는 일 |
 | --- | --- |
@@ -107,6 +108,10 @@ AI 서버로 보내므로 `accentury.analysis.ai-base-url`과 `accentury.analysi
   시도 기록에서 다시 계산해 저장된 값보다 클 때만 쓴다. 세트 완료와 억양 채점 완료의 커밋 뒤, 그리고 구간 요약 조회 때
   그 계정의 적립을 맞추고, 기동 3분 뒤와 그 뒤 하루 한 번 완료 기록이 있는 모든 계정을 대조해 지난 기록의 소급과 빠진
   적립을 채운다. 숫자와 규칙은 `LearningPointPolicy` 한 곳에 있고, 숫자를 올리면 다음 대조가 지난 날짜의 적립도 올린다.
+- 전국 순위는 학습 점수 총점으로 계정을 한 줄로 세운다. 캐시 없이 조회할 때마다 계산하고, 동점은 그 총점에 먼저 닿은
+  계정이 위다. 순위표의 이름은 서버가 지은 별명뿐이다. 낱말은 `LeaderboardAliasWords` 한 곳에 있고, 낱말을 더할 때는
+  어느 꾸밈말과 어느 이름을 붙여도 놀림으로 읽히지 않는지 모든 조합을 다시 본다. 별명은 점수가 처음 적립될 때 같은
+  트랜잭션에서 생기고 계정당 하루 5번까지 다시 뽑을 수 있다. 응답과 로그에 계정 id, 이메일, 이름, 로그인 닉네임을 싣지 않는다.
 - 학습 발행본의 `level`은 앱 학습 탭의 구간 번호(1부터 5)다. 구간 1이 가장 쉽고 구간 안에서는 `seq`가 클수록
   어렵다. 순서의 근거는 레벨테스트 실사용 기록의 문항별 집계(`tools/content/item_difficulty.py`가 만든
   `difficulty_gn_2026_11.json`)이고, 문항별 배치는 `tools/content/curriculum_gn_2026_11.md`에 있다. 첫 발행본

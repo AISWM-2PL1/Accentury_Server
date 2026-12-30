@@ -447,6 +447,18 @@ public record AccenturyProperties(Session session,
                            @DefaultValue("60") int intonationIpRateLimitPerMinute,
                            @DefaultValue("sv-0.5") String intonationScoreVersion,
                            @DefaultValue("90") int perfectScoreThreshold) {
+
+        /**
+         * 계정당 분당 전국 순위 조회와 별명 다시 뽑기 허용 횟수 - 두 경로가 한 통이다 (§2.5, §3.23, KAN-387). 조회마다
+         * 순위를 다시 계산하므로 연속 호출을 끊되, 화면을 열고 새로 고치는 정상 사용(분당 몇 번)에는 닿지 않게 넉넉히 둔다.
+         */
+        public static final int LEADERBOARD_RATE_LIMIT_PER_MINUTE = 30;
+
+        /**
+         * 계정당 하루(KST) 별명 다시 뽑기 허용 횟수 (§3.23, KAN-387, 2026-12-30 결정). 별명이 계속 바뀌면 순위표에서 서로를
+         * 알아보기 어렵다. 분당 제한과 달리 별명 행에서 세어 태스크 수와 무관하다.
+         */
+        public static final int ALIAS_REROLL_DAILY_LIMIT = 5;
     }
 
     /**
